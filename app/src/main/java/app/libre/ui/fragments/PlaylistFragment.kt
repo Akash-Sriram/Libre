@@ -15,7 +15,9 @@ import androidx.core.view.isVisible
 import androidx.core.view.setPadding
 import androidx.core.view.updatePadding
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.GridLayoutManager
@@ -42,6 +44,8 @@ import app.libre.extensions.toastFromMainDispatcher
 import app.libre.extensions.toastFromMainThread
 import app.libre.helpers.ImageHelper
 import app.libre.helpers.NavigationHelper
+import app.libre.helpers.OfflineLibraryHelper
+import app.libre.helpers.OfflinePivot
 import app.libre.helpers.PreferenceHelper
 import app.libre.helpers.ThemeHelper
 import app.libre.parcelable.PlayerData
@@ -90,11 +94,25 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
     private val sortOptions by lazy { resources.getStringArray(R.array.playlistSortOptions) }
     private var recyclerViewState: Parcelable? = null
 
+    private var isOfflineSongs = false
+    private var offlinePivot = OfflinePivot.TRACKS
+    private var selectedOfflineGroup: app.libre.ui.adapters.OfflineGroupEntry? = null
+    private var offlineGroupAdapter: app.libre.ui.adapters.OfflineGroupAdapter? = null
+    private var offlineGroupBackCallback: androidx.activity.OnBackPressedCallback? = null
+    private var offlineCuratedIds: Set<String> = emptySet()
+    private var offlineTimestamps: Map<String, Long> = emptyMap()
+    private var durationJob: kotlinx.coroutines.Job? = null
+    private var groupJob: kotlinx.coroutines.Job? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         playlistId = args.playlistId
+        isOfflineSongs = playlistId == PlaylistsHelper.OFFLINE_PLAYLIST_ID
         val detectedType = PlaylistsHelper.getPlaylistType(playlistId)
         playlistType = if (detectedType == PlaylistType.LOCAL) PlaylistType.LOCAL else args.playlistType
+        if (isOfflineSongs && !args.initialPivot.isNullOrBlank()) {
+            offlinePivot = runCatching { OfflinePivot.valueOf(args.initialPivot!!) }.getOrDefault(OfflinePivot.TRACKS)
+        }
         selectedSortOrder = PreferenceHelper.getInt(
             "playlist_sort_$playlistId",
             PreferenceHelper.getInt(app.libre.constants.PreferenceKeys.DEFAULT_PLAYLIST_SORT_ORDER, 1)
@@ -102,7 +120,21 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
     }
 
     override fun setLayoutManagers(gridItems: Int) {
-        _binding?.playlistRecView?.layoutManager = GridLayoutManager(context, gridItems.ceilHalf())
+        updateRecyclerLayoutManager(gridItems)
+    }
+
+    private fun updateRecyclerLayoutManager(baseGridItems: Int? = null) {
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val g = baseGridItems ?: resources.getInteger(
+            if (isLandscape) R.integer.grid_items_landscape else R.integer.grid_items
+        )
+        val span = g.ceilHalf()
+        val lm = _binding?.playlistRecView?.layoutManager as? GridLayoutManager
+        if (lm != null) {
+            lm.spanCount = span
+        } else {
+            _binding?.playlistRecView?.layoutManager = GridLayoutManager(context, span)
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -113,6 +145,21 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
 
         parentFragmentManager.setFragmentResultListener("playlist_reload_key", viewLifecycleOwner) { _, _ ->
             fetchPlaylist()
+        }
+
+        if (isOfflineSongs) {
+            setupOfflinePivotUi()
+            viewLifecycleOwner.lifecycleScope.launch {
+                var lastObservedVersion = app.libre.helpers.LocalAudioMatcher.scanVersion.value
+                viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    app.libre.helpers.LocalAudioMatcher.scanVersion.collect { version ->
+                        if (version != lastObservedVersion && !isLoading) {
+                            lastObservedVersion = version
+                            fetchPlaylist()
+                        }
+                    }
+                }
+            }
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
@@ -212,6 +259,10 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
         lifecycleScope.launch {
             val response = try {
                 withContext(Dispatchers.IO) {
+                    if (isOfflineSongs) {
+                        offlineCuratedIds = app.libre.helpers.LocalAudioMatcher.getCuratedPlaylistTrackIds()
+                        offlineTimestamps = app.libre.helpers.LocalAudioMatcher.getOfflineModifiedTimestamps()
+                    }
                     PlaylistsHelper.getPlaylist(playlistId)
                 }
             } catch (e: Exception) {
@@ -344,17 +395,19 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
                 binding.nothingHere.isVisible = true
                 binding.playAll.isGone = true
                 binding.shuffleBTN.isGone = true
-                binding.bookmark.isGone = true
+                if (!isOfflineSongs) binding.bookmark.isGone = true
             } else {
                 binding.playAll.isVisible = true
                 binding.shuffleBTN.isVisible = true
                 binding.playAll.setOnClickListener {
-                    startVideoItemPlayback(getSortedVideos().first().item)
+                    val active = getActiveSortedVideos()
+                    val first = active.firstOrNull()?.item ?: return@setOnClickListener
+                    startVideoItemPlayback(first, active)
                 }
                 binding.shuffleBTN.setOnClickListener {
                     val albumArt = playlistThumbnailUrl
                     val isTrueAlbum = playlistId.startsWith("OLAK") || playlistId.startsWith("MPRE") || playlistId.startsWith("jsa_album_")
-                    val sortedStreams = getSortedVideos()
+                    val sortedStreams = getActiveSortedVideos()
                     val queueItems = sortedStreams.map {
                         val base = it.item
                         val cleanUrl = base.url?.toID() ?: base.url
@@ -368,6 +421,23 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
                     val firstItem = shuffled.firstOrNull() ?: return@setOnClickListener
                     PlayingQueue.setStreams(shuffled, firstItem)
                     navigateVideo(firstItem)
+                }
+            }
+
+            if (isOfflineSongs) {
+                binding.bookmark.isVisible = true
+                binding.bookmark.setIconResource(R.drawable.ic_refresh)
+                binding.bookmark.contentDescription = getString(R.string.rescan_offline_audio)
+                binding.bookmark.tooltipText = getString(R.string.rescan_offline_audio)
+                binding.bookmark.setOnClickListener {
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    binding.bookmark.isEnabled = false
+                    binding.playlistProgress.isVisible = true
+                    app.libre.helpers.LocalAudioMatcher.rescanOfflineLibrary(requireContext()) {
+                        if (_binding == null) return@rescanOfflineLibrary
+                        binding.bookmark.isEnabled = true
+                        fetchPlaylist()
+                    }
                 }
             }
 
@@ -396,7 +466,7 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
                     }
                 }
             } else {
-                binding.bookmark.isGone = true
+                if (!isOfflineSongs) binding.bookmark.isGone = true
 
                 if (playlistFeed.isEmpty()) {
                     binding.sortBTN.isGone = true
@@ -440,13 +510,16 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
         )
     }
 
-    private fun startVideoItemPlayback(streamItem: StreamItem) {
+    private fun startVideoItemPlayback(
+        streamItem: StreamItem,
+        overrideSorted: List<PlaylistItem>? = null
+    ) {
         if (playlistFeed.isEmpty()) return
 
         val albumArt = playlistThumbnailUrl
         val isTrueAlbum = playlistId.startsWith("OLAK") || playlistId.startsWith("MPRE") || playlistId.startsWith("jsa_album_")
-        val isLocal = playlistType == PlaylistType.LOCAL || playlistId == PlaylistsHelper.OFFLINE_PLAYLIST_ID
-        val sortedStreams = getSortedVideos()
+        val isLocal = playlistType == PlaylistType.LOCAL || isOfflineSongs
+        val sortedStreams = overrideSorted ?: getActiveSortedVideos()
         val queueItems = sortedStreams.map {
             val base = it.item
             val cleanUrl = base.url?.toID() ?: base.url
@@ -592,14 +665,149 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
         return list
     }
 
+    private fun setupOfflinePivotUi() {
+        binding.offlinePivotContainer.isVisible = true
+        val initialChipId = when (offlinePivot) {
+            OfflinePivot.ALBUMS -> R.id.chipOfflineAlbums
+            OfflinePivot.ARTISTS -> R.id.chipOfflineArtists
+            OfflinePivot.FOLDERS -> R.id.chipOfflineFolders
+            OfflinePivot.RECENT -> R.id.chipOfflineRecent
+            OfflinePivot.LOCAL_ONLY -> R.id.chipOfflineLocalOnly
+            OfflinePivot.HOME, OfflinePivot.TRACKS -> R.id.chipOfflineTracks
+        }
+        binding.offlinePivotChips.check(initialChipId)
+
+        offlineGroupAdapter = app.libre.ui.adapters.OfflineGroupAdapter { entry ->
+            selectedOfflineGroup = entry
+            showPlaylistVideos()
+        }
+
+        val backCallback = object : androidx.activity.OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                if (selectedOfflineGroup != null) {
+                    selectedOfflineGroup = null
+                    showPlaylistVideos()
+                }
+            }
+        }
+        offlineGroupBackCallback = backCallback
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, backCallback)
+
+        binding.offlineGroupHeader.setOnClickListener {
+            selectedOfflineGroup = null
+            showPlaylistVideos()
+        }
+
+        binding.offlinePivotChips.setOnCheckedStateChangeListener { _, checkedIds ->
+            val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            offlinePivot = when (checkedId) {
+                R.id.chipOfflineAlbums -> OfflinePivot.ALBUMS
+                R.id.chipOfflineArtists -> OfflinePivot.ARTISTS
+                R.id.chipOfflineFolders -> OfflinePivot.FOLDERS
+                R.id.chipOfflineRecent -> OfflinePivot.RECENT
+                R.id.chipOfflineLocalOnly -> OfflinePivot.LOCAL_ONLY
+                else -> OfflinePivot.TRACKS
+            }
+            selectedOfflineGroup = null
+            showPlaylistVideos()
+        }
+    }
+
+    private fun getActiveSortedVideos(): List<PlaylistItem> {
+        val base = cachedSortedVideos ?: getSortedVideos()
+        if (isOfflineSongs && selectedOfflineGroup == null) {
+            when (offlinePivot) {
+                OfflinePivot.RECENT -> {
+                    return base.sortedByDescending { item ->
+                        val vid = item.item.url.orEmpty().toID()
+                        offlineTimestamps[vid] ?: 0L
+                    }
+                }
+                OfflinePivot.LOCAL_ONLY -> {
+                    return base.filter { item ->
+                        val vid = item.item.url.orEmpty().toID()
+                        val clean = vid.substringBefore("?")
+                        clean !in offlineCuratedIds && vid !in offlineCuratedIds
+                    }
+                }
+                else -> Unit
+            }
+        }
+        val group = selectedOfflineGroup ?: return base
+        val groupUrls = group.tracks.mapNotNull { it.url?.toID() }.toHashSet()
+        val filtered = base.filter { it.item.url?.toID() in groupUrls }
+        return if (offlinePivot == OfflinePivot.ALBUMS) {
+            filtered.sortedWith(
+                compareBy<PlaylistItem> {
+                    app.libre.helpers.LocalAudioMatcher.getTrackNumberFromFile(
+                        it.item.url.orEmpty().toID(),
+                        it.item.title
+                    ) ?: Int.MAX_VALUE
+                }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.item.title.orEmpty() }
+            )
+        } else {
+            filtered
+        }
+    }
+
     private var filterJob: kotlinx.coroutines.Job? = null
 
     private fun showPlaylistVideos() {
         filterJob?.cancel()
+        groupJob?.cancel()
         val rawQuery = playlistViewModel.searchQuery.value?.trim()?.lowercase(Locale.US)
+        offlineGroupBackCallback?.isEnabled = isOfflineSongs && selectedOfflineGroup != null
+        updateRecyclerLayoutManager()
+
+        val isGroupPivot = isOfflineSongs &&
+            (offlinePivot == OfflinePivot.ALBUMS || offlinePivot == OfflinePivot.ARTISTS || offlinePivot == OfflinePivot.FOLDERS)
+
+        if (isGroupPivot && selectedOfflineGroup == null) {
+            binding.offlineGroupHeader.isGone = true
+            binding.playlistName.text = playlistName
+            offlineGroupAdapter?.useGridCards = false
+            if (binding.playlistRecView.adapter !== offlineGroupAdapter) {
+                binding.playlistRecView.adapter = offlineGroupAdapter
+            }
+            groupJob = viewLifecycleOwner.lifecycleScope.launch {
+                val groups = withContext(Dispatchers.Default) {
+                    OfflineLibraryHelper.buildGroups(playlistFeed, offlinePivot, rawQuery)
+                }
+                val b = _binding ?: return@launch
+                offlineGroupAdapter?.submitList(groups)
+                b.playlistInfo.text = if (groups.size == 1) {
+                    "1 ${offlinePivot.name.lowercase(Locale.US).dropLast(1)}"
+                } else {
+                    "${groups.size} ${offlinePivot.name.lowercase(Locale.US)}"
+                }
+            }
+            return
+        }
+
+        if (binding.playlistRecView.adapter !== playlistAdapter) {
+            binding.playlistRecView.adapter = playlistAdapter
+        }
+
+        val activeGroup = selectedOfflineGroup
+        if (isOfflineSongs && activeGroup != null) {
+            val pivotName = when (offlinePivot) {
+                OfflinePivot.ALBUMS -> getString(R.string.offline_tab_albums)
+                OfflinePivot.ARTISTS -> getString(R.string.offline_tab_artists)
+                OfflinePivot.FOLDERS -> getString(R.string.offline_tab_folders)
+                OfflinePivot.RECENT -> getString(R.string.offline_tab_recent)
+                OfflinePivot.LOCAL_ONLY -> getString(R.string.offline_tab_local_only)
+                OfflinePivot.HOME, OfflinePivot.TRACKS -> getString(R.string.offline_tab_tracks)
+            }
+            binding.offlineGroupHeader.text = "← $pivotName / ${activeGroup.title}"
+            binding.offlineGroupHeader.isVisible = true
+            binding.playlistName.text = activeGroup.title
+        } else {
+            binding.offlineGroupHeader.isGone = true
+            if (playlistName != null) binding.playlistName.text = playlistName
+        }
 
         // 1. Immediately compute or retrieve sorted items using in-memory metadata
-        val sorted = cachedSortedVideos ?: getSortedVideos()
+        val sorted = getActiveSortedVideos()
 
         if (rawQuery.isNullOrEmpty()) {
             // Instant render: submit to adapter immediately without blocking on search indexing
@@ -613,12 +821,11 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
             return
         }
 
-        // 2. If a search query is active, filter using the search list
+        // 2. If a search query is active, filter using the search list (including transliteration folding)
         filterJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Default) {
             val searchList = ensureSearchList(sorted)
-            val terms = rawQuery.split("\\s+".toRegex()).filter { it.isNotEmpty() }
             val result = searchList.filter { (_, combinedText) ->
-                terms.all { term -> combinedText.contains(term) }
+                app.libre.helpers.LocalAudioMatcher.matchesFoldedQuery(combinedText, rawQuery)
             }.map { it.first }
 
             withContext(Dispatchers.Main) {
@@ -804,13 +1011,35 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
 
     @SuppressLint("SetTextI18n")
     private fun updatePlaylistDuration(updatedList: List<PlaylistItem>) {
+        durationJob?.cancel()
         val totalDuration = updatedList.sumOf { it.item.duration ?: 0 }
         val playlistCount = updatedList.size
-        binding.playlistInfo.text = getChannelAndVideoString(
+        val baseInfo = getChannelAndVideoString(
             Playlist(name = playlistName, videos = playlistCount),
             playlistCount,
             totalDuration
         )
+        binding.playlistInfo.text = baseInfo
+        if (playlistType == PlaylistType.LOCAL && !isOfflineSongs && playlistCount > 0) {
+            val itemsSnapshot = updatedList.map {
+                Triple(
+                    it.item.url.orEmpty().toID(),
+                    it.item.title.orEmpty(),
+                    it.item.uploaderName.orEmpty()
+                )
+            }
+            durationJob = viewLifecycleOwner.lifecycleScope.launch {
+                val offlineMatchedCount = withContext(Dispatchers.Default) {
+                    itemsSnapshot.count { (vid, title, artist) ->
+                        app.libre.helpers.LocalAudioMatcher.getLocalPath(vid) != null ||
+                            (vid.startsWith("/") && java.io.File(vid).exists()) ||
+                            app.libre.helpers.LocalAudioMatcher.getLocalPathByTitle(title, artist) != null
+                    }
+                }
+                val b = _binding ?: return@launch
+                b.playlistInfo.text = "$baseInfo • $offlineMatchedCount/$playlistCount offline"
+            }
+        }
     }
 
     // Update the Cover/Thumbnail of the playlist if the first video was removed

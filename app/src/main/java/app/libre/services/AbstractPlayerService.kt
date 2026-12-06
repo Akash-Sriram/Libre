@@ -54,6 +54,8 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
 
     lateinit var videoId: String
 
+    protected fun hasVideoId(): Boolean = ::videoId.isInitialized
+
     var isTransitioning = false
         protected set
 
@@ -183,8 +185,10 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
 
             args.containsKey(PlayerCommand.TOGGLE_AUDIO_ONLY_MODE.name) -> {
                 val newAudioOnly = args.getBoolean(PlayerCommand.TOGGLE_AUDIO_ONLY_MODE.name)
+                val skipRestart = args.getBoolean(IntentData.alreadyStarted, false)
                 val switchingToVideo = isAudioOnlyPlayer && !newAudioOnly
                 isAudioOnlyPlayer = newAudioOnly
+                updateAudioAttributes()
                 trackSelector?.updateParameters {
                     setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, isAudioOnlyPlayer)
                 }
@@ -192,7 +196,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
                 if (isAudioOnlyPlayer) shouldHandleAutoplay = true
                 updateNotification()
 
-                if (switchingToVideo) {
+                if (switchingToVideo && !skipRestart) {
                     val currentPos = exoPlayer?.currentPosition ?: 0L
                     startTimestampSeconds = currentPos / 1000
                     CoroutineScope(Dispatchers.Main).launch { startPlayback() }
@@ -280,6 +284,12 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
     }
 
     abstract val isOfflinePlayer: Boolean
+    protected fun updateAudioAttributes() {
+        handler.post {
+            exoPlayer?.let { PlayerHelper.applyAudioAttributes(it, isAudioOnlyPlayer) }
+        }
+    }
+
     var isAudioOnlyPlayer: Boolean = false
     var startTimestampSeconds: Long? = null
 
@@ -427,37 +437,32 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         return super.onMediaButtonEvent(session, controllerInfo, intent)
     }
 
+    private var isDestroyed = false
+
     override fun onDestroy() {
-        // wait for a short time before killing the mediaSession
-        // as the playerController must be released before we finish the session
-        // otherwise there would be a
-        // java.lang.SecurityException: Session rejected the connection request.
-        // because there can't be two active playerControllers at the same time.
-        handler.postDelayed(50) {
-            
+        if (isDestroyed) return
+        isDestroyed = true
 
-            notificationProvider = null
-            
+        notificationProvider = null
+        handler.removeCallbacksAndMessages(null)
 
-            handler.removeCallbacksAndMessages(null)
-
-            runCatching {
-                exoPlayer?.stop()
-                exoPlayer?.release()
-            }
-
-            kotlin.runCatching {
-                mediaLibrarySession?.release()
-                mediaLibrarySession = null
-            }
-
-            PlayingQueue.clear()
-
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
-
-            super.onDestroy()
+        runCatching {
+            exoPlayer?.stop()
+            exoPlayer?.release()
         }
+        exoPlayer = null
+
+        kotlin.runCatching {
+            mediaLibrarySession?.release()
+            mediaLibrarySession = null
+        }
+
+        PlayingQueue.clear()
+
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+
+        super.onDestroy()
     }
 
     /**
@@ -511,7 +516,13 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         }
 
         override fun seekToNext() {
-            handlePlayerAction(PlayerEvent.Next)
+            val nextId = PlayingQueue.getNext()
+            val nextIndex = currentMediaItemIndex + 1
+            if (nextId != null && nextIndex < mediaItemCount && getMediaItemAt(nextIndex).mediaId == nextId) {
+                super.seekToNext()
+            } else {
+                handlePlayerAction(PlayerEvent.Next)
+            }
         }
 
         override fun getAvailableCommands(): Player.Commands {

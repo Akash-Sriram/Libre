@@ -53,8 +53,31 @@ class SearchResultFragment : DynamicLayoutManagerFragment(R.layout.fragment_sear
 
         // fixes a bug that the search query will stay the old one when searching for multiple
         // different queries in a row and navigating to the previous ones through back presses
-        mainActivity.setQuerySilent(args.query)
-        mainActivity.clearSearchViewFocus()
+        binding.searchQueryText.text = args.query
+        binding.btnResultBack.setOnClickListener {
+            mainActivity.exitSearch()
+        }
+        binding.searchQueryPill.setOnClickListener {
+            findNavController().navigate(
+                R.id.openSearch,
+                Bundle().apply { putString(app.libre.constants.IntentData.query, args.query) }
+            )
+        }
+        binding.btnClearResultQuery.setOnClickListener {
+            findNavController().navigate(
+                R.id.openSearch,
+                Bundle().apply { putString(app.libre.constants.IntentData.query, "") }
+            )
+        }
+
+        commonPlayerViewModel.systemBarInsets.value?.let { insets ->
+            binding.searchResultHeader.setPadding(
+                binding.searchResultHeader.paddingLeft,
+                insets.top + 8f.dpToPx(),
+                binding.searchResultHeader.paddingRight,
+                binding.searchResultHeader.paddingBottom
+            )
+        }
 
         setOnBackPressed {
             mainActivity.exitSearch()
@@ -77,7 +100,15 @@ class SearchResultFragment : DynamicLayoutManagerFragment(R.layout.fragment_sear
             updateSearchBottomPadding()
         }
 
-        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) {
+        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) { insets ->
+            if (insets != null) {
+                binding.searchResultHeader.setPadding(
+                    binding.searchResultHeader.paddingLeft,
+                    insets.top + 8f.dpToPx(),
+                    binding.searchResultHeader.paddingRight,
+                    binding.searchResultHeader.paddingBottom
+                )
+            }
             updateSearchBottomPadding()
         }
 
@@ -89,7 +120,11 @@ class SearchResultFragment : DynamicLayoutManagerFragment(R.layout.fragment_sear
             val sourceId = binding.sourceChipGroup.checkedChipId
             binding.apply {
                 when (sourceId) {
+                    R.id.chip_source_local -> {
+                        typeFilterBar.isGone = true
+                    }
                     R.id.chip_source_ytm -> {
+                        typeFilterBar.isVisible = true
                         chipTypeSongs.isVisible = true
                         chipTypeAlbums.isVisible = true
                         chipTypePlaylists.isVisible = true
@@ -101,6 +136,7 @@ class SearchResultFragment : DynamicLayoutManagerFragment(R.layout.fragment_sear
                         }
                     }
                     R.id.chip_source_jiosaavn -> {
+                        typeFilterBar.isVisible = true
                         chipTypeSongs.isVisible = true
                         chipTypeAlbums.isVisible = true
                         chipTypePlaylists.isVisible = true
@@ -111,6 +147,7 @@ class SearchResultFragment : DynamicLayoutManagerFragment(R.layout.fragment_sear
                         }
                     }
                     else -> { // YouTube (Default)
+                        typeFilterBar.isVisible = true
                         chipTypeVideos.isVisible = true
                         chipTypeVideos.text = "Videos"
                         chipTypeChannels.isVisible = true
@@ -134,6 +171,7 @@ class SearchResultFragment : DynamicLayoutManagerFragment(R.layout.fragment_sear
             viewModel.selectedTypeChipId = typeId
 
             val filterString = when (sourceId) {
+                R.id.chip_source_local -> "local"
                 R.id.chip_source_ytm -> {
                     when (typeId) {
                         R.id.chip_type_albums -> "music_albums"

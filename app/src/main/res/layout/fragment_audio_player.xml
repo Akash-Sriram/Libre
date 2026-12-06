@@ -289,7 +289,7 @@
                 android:gravity="center"
                 android:contentDescription="@string/rewind"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_rewind_md" />
 
             <com.google.android.material.button.MaterialButton
@@ -302,7 +302,7 @@
                 android:gravity="center"
                 android:contentDescription="@string/previous"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_prev" />
 
             <com.google.android.material.button.MaterialButton
@@ -310,11 +310,11 @@
                 style="?attr/materialIconButtonFilledStyle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="3"
+                android:layout_weight="2.6"
                 android:gravity="center"
                 android:contentDescription="@string/tooltip_play"
                 app:iconGravity="textStart"
-                app:iconSize="55dp"
+                app:iconSize="50dp"
                 app:icon="@drawable/ic_pause" />
 
             <com.google.android.material.button.MaterialButton
@@ -327,7 +327,7 @@
                 android:gravity="center"
                 android:contentDescription="@string/next"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_next" />
 
             <com.google.android.material.button.MaterialButton
@@ -340,7 +340,7 @@
                 android:gravity="center"
                 android:contentDescription="@string/forward"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_forward_md" />
 
         </LinearLayout>
@@ -427,7 +427,7 @@
 
     <LinearLayout
         android:id="@+id/miniPlayerControls"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="72dp"
         android:alpha="0"
         android:orientation="vertical"
@@ -436,6 +436,20 @@
         app:layout_constraintEnd_toEndOf="@id/audio_player_container"
         app:layout_constraintStart_toStartOf="@id/audio_player_container"
         app:layout_constraintTop_toTopOf="@id/audio_player_container">
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/miniPlayerProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="20dp"
+            android:layout_marginTop="4dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            app:indicatorColor="?attr/colorPrimary"
+            app:trackColor="?attr/colorSurfaceContainerHighest"
+            app:trackCornerRadius="1dp"
+            app:trackThickness="2dp" />
 
         <!-- Row: thumbnail + title/artist + controls -->
         <LinearLayout

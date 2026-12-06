@@ -5,6 +5,10 @@ documentfile = "1.1.0"
 gradle = "9.5.3"
 junit = "4.13.2"
 mockk = "1.14.12"
+robolectric = "4.18.1"
+kotlinxCoroutinesTest = "1.11.0"
+androidxTestCore = "1.7.0"
+truth = "1.4.5"
 kotlin = "2.4.21"
 ksp = "2.3.14"
 lifecycle = "2.10.0"
@@ -48,6 +52,10 @@ androidx-fragment = { group = "androidx.fragment", name = "fragment-ktx", versio
 androidx-datastore = { group = "androidx.datastore", name = "datastore-preferences", version = "1.1.1" }
 junit = { module = "junit:junit", version.ref = "junit" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinxCoroutinesTest" }
+androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
+truth = { module = "com.google.truth:truth", version.ref = "truth" }
 logging-interceptor = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "loggingInterceptor" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 androidx-navigation-fragment = { group = "androidx.navigation", name = "navigation-fragment-ktx", version.ref = "navigation" }

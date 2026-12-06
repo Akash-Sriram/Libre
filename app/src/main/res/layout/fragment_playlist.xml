@@ -206,7 +206,86 @@
 
                 </LinearLayout>
 
+                <HorizontalScrollView
+                    android:id="@+id/offlinePivotContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:scrollbars="none"
+                    android:visibility="gone"
+                    tools:visibility="visible">
 
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/offlinePivotChips"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        app:selectionRequired="true"
+                        app:singleLine="true"
+                        app:singleSelection="true">
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipOfflineTracks"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="@string/offline_tab_tracks" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipOfflineAlbums"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/offline_tab_albums" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipOfflineArtists"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/offline_tab_artists" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipOfflineFolders"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/offline_tab_folders" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipOfflineRecent"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/offline_tab_recent" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipOfflineLocalOnly"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/offline_tab_local_only" />
+
+                    </com.google.android.material.chip.ChipGroup>
+
+                </HorizontalScrollView>
+
+                <TextView
+                    android:id="@+id/offlineGroupHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="8dp"
+                    android:textColor="?attr/colorPrimary"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    tools:text="← Albums / Vikram"
+                    tools:visibility="visible" />
 
                 <LinearLayout
                     android:id="@+id/nothing_here"

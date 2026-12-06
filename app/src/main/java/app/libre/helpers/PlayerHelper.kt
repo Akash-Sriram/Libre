@@ -233,21 +233,32 @@ object PlayerHelper {
         return simpleCache!!
     }
 
+    fun buildAudioAttributes(isAudioOnly: Boolean): AudioAttributes {
+        val contentType = if (isAudioOnly) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE
+        return AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(contentType)
+            .build()
+    }
+
+    fun applyAudioAttributes(player: ExoPlayer, isAudioOnly: Boolean) {
+        player.setAudioAttributes(buildAudioAttributes(isAudioOnly), handleAudioFocus)
+    }
+
     /**
      * Create a basic player, that is used for all types of playback situations inside the app
      */
     @OptIn(androidx.media3.common.util.UnstableApi::class)
-    fun createPlayer(context: Context, trackSelector: DefaultTrackSelector): ExoPlayer {
+    fun createPlayer(
+        context: Context,
+        trackSelector: DefaultTrackSelector,
+        isAudioOnly: Boolean = false
+    ): ExoPlayer {
         val upstreamFactory = DefaultDataSource.Factory(context)
         val dataSourceFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
             .setCache(getCache(context))
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
 
         return ExoPlayer.Builder(context)
             .setUsePlatformDiagnostics(false)
@@ -256,7 +267,7 @@ object PlayerHelper {
             .setTrackSelector(trackSelector)
             .setHandleAudioBecomingNoisy(true)
             .setLoadControl(getLoadControl(context))
-            .setAudioAttributes(audioAttributes, handleAudioFocus)
+            .setAudioAttributes(buildAudioAttributes(isAudioOnly), handleAudioFocus)
             .build()
             .apply {
                 loadPlaybackParams()

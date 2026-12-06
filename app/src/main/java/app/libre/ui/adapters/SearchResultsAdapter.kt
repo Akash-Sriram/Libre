@@ -107,16 +107,29 @@ class SearchResultsAdapter(
             layoutParams.height = 56f.dpToPx()
             thumbnailCard.layoutParams = layoutParams
 
-            ImageHelper.loadImage(item.thumbnail, thumbnail)
+            val thumbUrl = item.thumbnail.takeIf { it.isNotBlank() }
+                ?: app.libre.helpers.LocalAudioMatcher.getCachedEmbeddedArtUri(root.context, item.url)
+            if (!thumbUrl.isNullOrBlank()) {
+                ImageHelper.loadImage(thumbUrl, thumbnail)
+            } else {
+                thumbnail.setImageResource(R.drawable.ic_empty_playlist)
+            }
 
             thumbnailDuration.setFormattedDuration(item.duration, item.isShort, item.uploaded)
             videoTitle.text = item.title
 
-            val isJioSaavn = item.source == "jiosaavn" || item.url.startsWith("jsa_")
-            val isYtMusic = item.source == "ytm" || (!isJioSaavn && (item.url.contains("music.youtube.com") || item.url.contains("/album/")))
-            val sourceText = if (isJioSaavn) "JioSaavn" else if (isYtMusic) "YT Music" else "YouTube"
+            val isLocalOffline = item.source == "offline" || item.url.startsWith("/")
+            val isJioSaavn = !isLocalOffline && (item.source == "jiosaavn" || item.url.startsWith("jsa_"))
+            val isYtMusic = !isLocalOffline && !isJioSaavn && (item.source == "ytm" || item.url.contains("music.youtube.com") || item.url.contains("/album/"))
+            val sourceText = when {
+                isLocalOffline -> "Local"
+                isJioSaavn -> "JioSaavn"
+                isYtMusic -> "YT Music"
+                else -> "YouTube"
+            }
             sourceBadge.text = sourceText
             val (badgeColor, badgeBg) = when {
+                isLocalOffline -> android.graphics.Color.parseColor("#00B368") to android.graphics.Color.parseColor("#2200B368")
                 isJioSaavn -> android.graphics.Color.parseColor("#00B368") to android.graphics.Color.parseColor("#2200B368")
                 isYtMusic -> android.graphics.Color.parseColor("#FF4055") to android.graphics.Color.parseColor("#22FF4055")
                 else -> android.graphics.Color.parseColor("#E53935") to android.graphics.Color.parseColor("#22E53935")
@@ -138,7 +151,15 @@ class SearchResultsAdapter(
             channelName.text = metaText
 
             root.setOnClickListener {
-                NavigationHelper.navigateVideo(root.context, PlayerData(item.url, timestamp = timeStamp, source = item.source))
+                NavigationHelper.navigateVideo(
+                    root.context,
+                    PlayerData(
+                        item.url,
+                        timestamp = timeStamp,
+                        isOffline = isLocalOffline,
+                        source = if (isLocalOffline) "offline" else item.source
+                    )
+                )
             }
 
             val videoId = item.url.toID()
@@ -170,6 +191,13 @@ class SearchResultsAdapter(
             watchProgress.setWatchProgressLength(videoId, item.duration)
 
             val isInPlaylist = app.libre.helpers.LocalPlaylistsCache.isSongInAnyPlaylist(item.toStreamItem())
+            val isOfflineSynced = isLocalOffline || app.libre.helpers.LocalAudioMatcher.getLocalPathFast(
+                videoId,
+                item.title.orEmpty(),
+                item.uploaderName.orEmpty()
+            ) != null
+            offlineDot.isVisible = isOfflineSynced
+
             if (isInPlaylist) {
                 downloadBadge.setImageResource(R.drawable.ic_bookmark)
                 downloadBadge.setColorFilter(app.libre.helpers.ThemeHelper.getThemeColor(activity, androidx.appcompat.R.attr.colorPrimary))
@@ -178,12 +206,67 @@ class SearchResultsAdapter(
                 downloadBadge.clearColorFilter()
                 downloadBadge.isGone = true
             }
+
+            quickAddBtn.isVisible = true
+            if (isInPlaylist) {
+                quickAddBtn.setImageResource(R.drawable.ic_done)
+                quickAddBtn.setColorFilter(app.libre.helpers.ThemeHelper.getThemeColor(activity, androidx.appcompat.R.attr.colorPrimary))
+            } else {
+                quickAddBtn.setImageResource(R.drawable.ic_playlist_add)
+                quickAddBtn.setColorFilter(app.libre.helpers.ThemeHelper.getThemeColor(activity, com.google.android.material.R.attr.colorOnSurfaceVariant))
+            }
+            val openAddDialog: () -> Unit = {
+                fragmentManager.setFragmentResultListener(
+                    app.libre.ui.dialogs.AddToPlaylistDialog.ADD_TO_PLAYLIST_DIALOG_DISMISSED_KEY,
+                    activity
+                ) { _, _ ->
+                    notifyItemChanged(position)
+                }
+                app.libre.ui.dialogs.AddToPlaylistDialog().apply {
+                    arguments = android.os.Bundle().apply {
+                        putParcelable(IntentData.videoInfo, item.toStreamItem())
+                    }
+                }.show(fragmentManager, app.libre.ui.dialogs.AddToPlaylistDialog::class.java.name)
+            }
+            quickAddBtn.setOnLongClickListener {
+                openAddDialog()
+                true
+            }
+            quickAddBtn.setOnClickListener {
+                val target = app.libre.helpers.CollectTargetHelper.getTargetPlaylist()
+                if (target != null) {
+                    activity.lifecycleScope.launch {
+                        val addedTarget = withContext(Dispatchers.IO) {
+                            app.libre.helpers.CollectTargetHelper.quickAddToTarget(item.toStreamItem())
+                        }
+                        if (addedTarget != null) {
+                            notifyItemChanged(position)
+                            com.google.android.material.snackbar.Snackbar.make(
+                                root,
+                                root.context.getString(R.string.added_to_playlist_fmt, addedTarget.name),
+                                com.google.android.material.snackbar.Snackbar.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            openAddDialog()
+                        }
+                    }
+                } else {
+                    openAddDialog()
+                }
+            }
         }
     }
 
     private fun bindVideo(item: ContentItem, binding: VideoRowBinding, position: Int) {
         binding.apply {
-            ImageHelper.loadImage(item.thumbnail, thumbnail)
+            val isLocalOffline = item.source == "offline" || item.url.startsWith("/")
+            val thumbUrl = item.thumbnail.takeIf { it.isNotBlank() }
+                ?: app.libre.helpers.LocalAudioMatcher.getCachedEmbeddedArtUri(root.context, item.url)
+            if (!thumbUrl.isNullOrBlank()) {
+                ImageHelper.loadImage(thumbUrl, thumbnail)
+            } else {
+                thumbnail.setImageResource(R.drawable.ic_empty_playlist)
+            }
 
             thumbnailDuration.setFormattedDuration(item.duration, item.isShort, item.uploaded)
             videoTitle.text = item.title
@@ -196,7 +279,15 @@ class SearchResultsAdapter(
             ImageHelper.loadImage(item.uploaderAvatar, channelImage, true)
 
             root.setOnClickListener {
-                NavigationHelper.navigateVideo(root.context, PlayerData(item.url, timestamp = timeStamp, source = item.source))
+                NavigationHelper.navigateVideo(
+                    root.context,
+                    PlayerData(
+                        item.url,
+                        timestamp = timeStamp,
+                        isOffline = isLocalOffline,
+                        source = if (isLocalOffline) "offline" else item.source
+                    )
+                )
             }
 
             val videoId = item.url.toID()

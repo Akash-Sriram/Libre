@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.libre.api.MediaServiceRepository
 import app.libre.db.DatabaseHolder
 import app.libre.enums.SearchDataType
+import app.libre.helpers.LocalAudioMatcher
 import app.libre.obj.SearchDataItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,7 +21,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
-import kotlin.collections.map
+import java.util.Locale
 
 class SearchViewModel : ViewModel() {
     data class Result(
@@ -39,23 +40,54 @@ class SearchViewModel : ViewModel() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val searchHistoryList = DatabaseHolder.Database.searchHistoryDao()
         .getAllNewestFirstFlow()
-        .mapLatest { it.map { it.query } }
+        .mapLatest { it.map { item -> item.query } }
         .stateIn(viewModelScope, sharingStarted, emptyList())
 
     /**
-     * Emits a [Pair] of ([SearchDataType.HISTORY] and the results ([List]))
+     * Emits a [Pair] of ([SearchDataType.HISTORY] and matching history entries).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val filteredSearchHistory = combine(searchQuery, searchHistoryList) { query, list ->
-        val result =
-            if (query.isNullOrBlank()) list
-            else list.take(MAX_FILTERED_SEARCH_HISTORY).filter { it.startsWith(query) }
-
-        SearchDataType.HISTORY to result
+        SearchDataType.HISTORY to filterHistoryItems(list, query, MAX_FILTERED_SEARCH_HISTORY)
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
-    private val debouncedQuery = searchQuery.debounce(300)
+    /**
+     * Immediate local track & playlist suggestions so typing filters instantly even offline
+     * or before debounced online suggestions arrive.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val localSearchSuggestions = searchQuery.mapLatest { query ->
+        val q = query?.trim().orEmpty()
+        if (q.isEmpty()) return@mapLatest emptyList<String>()
+
+        val playlistNames = try {
+            DatabaseHolder.Database.localPlaylistsDao().getAll()
+                .asSequence()
+                .map { it.playlist.name }
+                .filter { LocalAudioMatcher.matchesFoldedQuery(it, q) }
+                .take(3)
+                .toList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        val trackMatches = try {
+            LocalAudioMatcher.searchLocalTracks(q, limit = MAX_LOCAL_SUGGESTIONS)
+                .flatMap { track ->
+                    listOfNotNull(
+                        track.title?.takeIf { LocalAudioMatcher.matchesFoldedQuery(it, q) },
+                        track.uploaderName?.takeIf { LocalAudioMatcher.matchesFoldedQuery(it, q) }
+                    )
+                }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        mergeSuggestionLists(playlistNames, trackMatches, emptyList(), MAX_LOCAL_SUGGESTIONS)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    private val debouncedQuery = searchQuery.debounce(250)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val onlineSearchSuggestions =
@@ -67,18 +99,30 @@ class SearchViewModel : ViewModel() {
                 MediaServiceRepository.instance.getSuggestions(query)
             } catch (e: Exception) {
                 Log.e("failed to fetch suggestions", e.stackTraceToString())
-                emptyList<String>()
+                emptyList()
             }
-        }.mapLatest { SearchDataType.SUGGESTION to it }
+        }
+
+    private val combinedSuggestions = combine(
+        searchQuery,
+        localSearchSuggestions,
+        onlineSearchSuggestions
+    ) { query, localList, onlineList ->
+        if (query.isNullOrBlank()) {
+            SearchDataType.SUGGESTION to emptyList()
+        } else {
+            val merged = mergeSuggestionLists(localList, onlineList, emptyList(), MAX_TOTAL_SUGGESTIONS)
+            SearchDataType.SUGGESTION to merged
+        }
+    }
 
     /**
-     * Get filtered search history and search suggestions combined. Both the histories and
-     * suggestions are being collected concurrently. Whichever completes the collection first,
-     * it will emit ([Result]) immediately with the other list being `null`. Once both sides
-     * complete their collections, it will emit another result ([Result]) with both list ready.
+     * Get filtered search history and search suggestions combined. Both history and suggestion
+     * streams update concurrently so local/history matches appear immediately while online results
+     * merge in cleanly.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val searchSuggestions = merge(filteredSearchHistory, onlineSearchSuggestions)
+    val searchSuggestions = merge(filteredSearchHistory, combinedSuggestions)
         .runningFold(Result()) { prev, new ->
             when (new.first) {
                 SearchDataType.HISTORY -> {
@@ -102,10 +146,9 @@ class SearchViewModel : ViewModel() {
     @OptIn(ExperimentalCoroutinesApi::class)
     val shouldShowEmptyHistoryMessage = combine(
         searchHistoryList,
-        searchQuery,
-        isSearchSuggestionEnabled
-    ) { histories, query, suggestionsEnabled ->
-        histories.isEmpty() && (query.isNullOrBlank() || !suggestionsEnabled)
+        searchQuery
+    ) { histories, query ->
+        histories.isEmpty() && query.isNullOrBlank()
     }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, sharingStarted, true)
@@ -115,6 +158,49 @@ class SearchViewModel : ViewModel() {
     }
 
     companion object {
-        private const val MAX_FILTERED_SEARCH_HISTORY = 5
+        private const val MAX_FILTERED_SEARCH_HISTORY = 8
+        private const val MAX_LOCAL_SUGGESTIONS = 6
+        private const val MAX_TOTAL_SUGGESTIONS = 14
+
+        /**
+         * Filters full search [history] using case-insensitive, substring, and transliteration-folded
+         * matching before capping results to [limit].
+         */
+        fun filterHistoryItems(
+            history: List<String>,
+            rawQuery: String?,
+            limit: Int = MAX_FILTERED_SEARCH_HISTORY
+        ): List<String> {
+            val q = rawQuery?.trim().orEmpty()
+            if (q.isEmpty()) return history
+            return history.asSequence()
+                .filter { LocalAudioMatcher.matchesFoldedQuery(it, q) }
+                .take(limit)
+                .toList()
+        }
+
+        /**
+         * Merges local and online suggestion candidates into one case-insensitively deduplicated list.
+         */
+        fun mergeSuggestionLists(
+            first: List<String>,
+            second: List<String>,
+            third: List<String>,
+            limit: Int = MAX_TOTAL_SUGGESTIONS
+        ): List<String> {
+            val seen = HashSet<String>()
+            val merged = ArrayList<String>(limit)
+            for (list in listOf(first, second, third)) {
+                for (raw in list) {
+                    val clean = raw.trim()
+                    if (clean.isEmpty()) continue
+                    if (seen.add(clean.lowercase(Locale.US))) {
+                        merged.add(clean)
+                        if (merged.size >= limit) return merged
+                    }
+                }
+            }
+            return merged
+        }
     }
 }

@@ -33,7 +33,9 @@ class SearchSuggestionsAdapter(
         val oldList = currentList.toList()
         val histories = historyList ?: oldList.filter { it.type == SearchDataType.HISTORY }
         val suggestions = suggestionList ?: oldList.filter { it.type == SearchDataType.SUGGESTION }
-        val newList = (histories + suggestions).distinctBy { it.query }
+        val newList = (histories + suggestions).distinctBy {
+            it.query.trim().lowercase(java.util.Locale.US)
+        }
 
         super.submitList(newList, commitCallback)
     }

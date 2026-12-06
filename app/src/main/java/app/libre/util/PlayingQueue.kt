@@ -16,6 +16,9 @@ object PlayingQueue {
     // queue is a synchronized list to be safely accessible from different coroutine threads
     private val queue = Collections.synchronizedList(mutableListOf<StreamItem>())
     private var currentStream: StreamItem? = null
+    private var unshuffledQueue: List<StreamItem>? = null
+    var isShuffled: Boolean = false
+        private set
 
     private val queueJobs = mutableListOf<Job>()
 
@@ -54,6 +57,8 @@ object PlayingQueue {
         clearJobs()
         queue.clear()
         currentStream = null
+        unshuffledQueue = null
+        isShuffled = false
     }
 
     /**
@@ -64,8 +69,9 @@ object PlayingQueue {
     fun clearAfterCurrent() {
         clearJobs()
         synchronized(queue) {
-            val newQueue = queue.filterIndexed { index, item -> index <= currentIndex() }
-            setStreams(newQueue)
+            val preservedCurrent = currentStream
+            val newQueue = queue.filterIndexed { index, _ -> index <= currentIndex() }
+            setStreams(newQueue, initialCurrent = preservedCurrent)
         }
     }
 
@@ -177,6 +183,8 @@ object PlayingQueue {
             queue.clear()
             queue.addAll(streams)
             currentStream = initialCurrent ?: streams.firstOrNull()
+            unshuffledQueue = null
+            isShuffled = false
         }
     }
 
@@ -323,45 +331,92 @@ object PlayingQueue {
     }
 
     /**
-     * Smart artist-spaced shuffle: shuffles items such that tracks by the same artist/uploader
-     * are distributed evenly across the queue rather than clustered sequentially.
+     * Smart artist-spaced shuffle: shuffles items in O(N log M) using a max-heap so tracks by the
+     * same artist/uploader are distributed evenly across the queue without sorting per track.
      */
     fun smartShuffleList(items: List<StreamItem>): List<StreamItem> {
         if (items.size <= 2) return items.shuffled()
 
-        val artistBuckets = items.groupBy { (it.uploaderName ?: "").trim().lowercase() }
-            .values
-            .map { it.shuffled().toMutableList() }
-            .sortedByDescending { it.size }
-            .toMutableList()
+        class ArtistBucket(val artistKey: String, val tracks: MutableList<StreamItem>)
 
-        val result = mutableListOf<StreamItem>()
+        val buckets = items
+            .groupBy { (it.uploaderName ?: "").trim().lowercase() }
+            .entries
+            .shuffled()
+            .map { (key, list) -> ArtistBucket(key, list.shuffled().toMutableList()) }
+
+        val heap = java.util.PriorityQueue<ArtistBucket>(
+            buckets.size.coerceAtLeast(1),
+            compareByDescending { it.tracks.size }
+        ).apply { addAll(buckets) }
+
+        val result = ArrayList<StreamItem>(items.size)
         var lastArtist = ""
 
-        while (artistBuckets.isNotEmpty()) {
-            val candidateIndex = artistBuckets.indexOfFirst {
-                (it.firstOrNull()?.uploaderName ?: "").trim().lowercase() != lastArtist
+        while (heap.isNotEmpty()) {
+            val primary = heap.poll()!!
+            val chosen = if (primary.artistKey == lastArtist && heap.isNotEmpty()) {
+                val secondary = heap.poll()!!
+                heap.add(primary)
+                secondary
+            } else {
+                primary
             }
 
-            val chosenBucketIndex = if (candidateIndex != -1) candidateIndex else 0
-            val chosenBucket = artistBuckets[chosenBucketIndex]
-            val item = chosenBucket.removeAt(0)
-            result.add(item)
-            lastArtist = (item.uploaderName ?: "").trim().lowercase()
+            val track = chosen.tracks.removeAt(chosen.tracks.lastIndex)
+            result.add(track)
+            lastArtist = chosen.artistKey
 
-            if (chosenBucket.isEmpty()) {
-                artistBuckets.removeAt(chosenBucketIndex)
-            } else {
-                artistBuckets.sortByDescending { it.size }
+            if (chosen.tracks.isNotEmpty()) {
+                heap.add(chosen)
             }
         }
         return result
     }
 
     /**
+     * Toggles shuffle non-destructively: turning shuffle on preserves a snapshot of the original
+     * order and shuffles upcoming tracks; turning shuffle off restores the original order while
+     * keeping [currentStream] active.
+     */
+    fun toggleShuffle(): Boolean = synchronized(queue) {
+        val current = currentStream
+        if (!isShuffled) {
+            val original = queue.toList()
+            val idx = currentIndex()
+            val currentAndPast = original.filterIndexed { index, _ -> index <= idx }
+            val upcoming = original.filterIndexed { index, _ -> index > idx }
+            if (upcoming.size > 1) {
+                val shuffledUpcoming = smartShuffleList(upcoming)
+                queue.clear()
+                queue.addAll(currentAndPast + shuffledUpcoming)
+            }
+            unshuffledQueue = original
+            currentStream = current
+            isShuffled = true
+        } else {
+            val snapshot = unshuffledQueue
+            if (snapshot != null) {
+                val currentIds = queue.mapNotNull { it.url?.toID() }.toHashSet()
+                val restored = snapshot.filter { it.url?.toID() in currentIds }.toMutableList()
+                val snapshotIds = restored.mapNotNull { it.url?.toID() }.toHashSet()
+                // Keep any tracks added manually while shuffled
+                queue.filterTo(restored) { it.url?.toID() !in snapshotIds }
+                queue.clear()
+                queue.addAll(restored)
+            }
+            unshuffledQueue = null
+            currentStream = current
+            isShuffled = false
+        }
+        return isShuffled
+    }
+
+    /**
      * Shuffles all upcoming songs after the currently playing song using smart artist-spacing.
      */
     fun shuffleUpcoming(): List<StreamItem> = synchronized(queue) {
+        val current = currentStream
         val currentIndex = currentIndex()
         val currentAndPast = queue.filterIndexed { index, _ -> index <= currentIndex }
         val upcoming = queue.filterIndexed { index, _ -> index > currentIndex }
@@ -369,7 +424,13 @@ object PlayingQueue {
 
         val shuffledUpcoming = smartShuffleList(upcoming)
         val newQueue = currentAndPast + shuffledUpcoming
-        setStreams(newQueue)
+        if (unshuffledQueue == null) {
+            unshuffledQueue = queue.toList()
+        }
+        queue.clear()
+        queue.addAll(newQueue)
+        currentStream = current
+        isShuffled = true
         return newQueue
     }
 }

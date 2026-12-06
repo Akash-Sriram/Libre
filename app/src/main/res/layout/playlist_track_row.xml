@@ -96,6 +96,16 @@
                 android:gravity="center_vertical|end"
                 android:orientation="horizontal">
 
+                <View
+                    android:id="@+id/offlineDot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/circle"
+                    android:backgroundTint="#00B368"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+
                 <ImageView
                     android:id="@+id/downloadBadge"
                     android:layout_width="14dp"
@@ -134,10 +144,23 @@
         </LinearLayout>
 
         <ImageView
-            android:id="@+id/optionsMenu"
+            android:id="@+id/quickAddBtn"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/addToPlaylist"
+            android:padding="12dp"
+            android:src="@drawable/ic_playlist_add"
+            android:visibility="gone"
+            app:tint="?attr/colorOnSurfaceVariant"
+            tools:visibility="visible" />
+
+        <ImageView
+            android:id="@+id/optionsMenu"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="2dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/more_options"
             android:padding="12dp"

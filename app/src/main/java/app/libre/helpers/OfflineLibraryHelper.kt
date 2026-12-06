@@ -1,0 +1,241 @@
+package app.libre.helpers
+
+import app.libre.api.obj.StreamItem
+import app.libre.db.obj.LocalPlayStats
+import app.libre.extensions.toID
+import app.libre.ui.adapters.OfflineGroupEntry
+import java.io.File
+import java.util.Locale
+
+enum class OfflinePivot { HOME, TRACKS, ALBUMS, ARTISTS, FOLDERS, RECENT, LOCAL_ONLY }
+
+data class OfflineHomeSections(
+    val recent: List<StreamItem>,
+    val mostPlayed: List<StreamItem>,
+    val allTracks: List<StreamItem>
+)
+
+/**
+ * Shared grouping and filtering logic for browsing on-device audio across
+ * [app.libre.ui.fragments.OfflineFragment] and [app.libre.ui.fragments.PlaylistFragment].
+ */
+object OfflineLibraryHelper {
+
+    fun buildSearchHaystacks(tracks: List<StreamItem>): Map<String, String> {
+        val map = HashMap<String, String>(tracks.size)
+        for (item in tracks) {
+            val vid = item.url.orEmpty().toID()
+            val tags = LocalAudioMatcher.getTags(vid, item.title)
+            val key = vid.ifEmpty { item.title.orEmpty() }
+            map[key] = buildTrackHaystack(item, tags)
+        }
+        return map
+    }
+
+    private fun buildTrackHaystack(item: StreamItem, tags: LocalAudioMatcher.LocalAudioTags?): String {
+        return "${item.title.orEmpty()} ${item.uploaderName.orEmpty()} ${item.albumName.orEmpty()} " +
+            "${tags?.artist.orEmpty()} ${tags?.album.orEmpty()} ${tags?.albumArtist.orEmpty()} ${tags?.genre.orEmpty()} ${tags?.year.orEmpty()}"
+    }
+
+    fun buildGroups(
+        tracks: List<StreamItem>,
+        pivot: OfflinePivot,
+        rawQuery: String?,
+        searchHaystacks: Map<String, String>? = null
+    ): List<OfflineGroupEntry> {
+        // Canonical group key -> (display title, deduplicated track list)
+        val grouped = linkedMapOf<String, MutableList<StreamItem>>()
+        val canonicalDisplayNames = hashMapOf<String, String>()
+        val seenTrackIds = hashMapOf<String, HashSet<String>>()
+
+        fun addTrackToGroup(groupKey: String, displayName: String, item: StreamItem, trackId: String) {
+            canonicalDisplayNames[groupKey] = canonicalDisplayNames[groupKey]
+                ?.let { existing ->
+                    if (pivot == OfflinePivot.ARTISTS) {
+                        LocalAudioMatcher.pickCanonicalArtistName(existing, displayName)
+                    } else {
+                        existing
+                    }
+                } ?: displayName
+            val seen = seenTrackIds.getOrPut(groupKey) { HashSet() }
+            if (seen.add(trackId)) {
+                grouped.getOrPut(groupKey) { mutableListOf() }.add(item)
+            }
+        }
+
+        for (item in tracks) {
+            val vid = item.url.orEmpty().toID()
+            val tags = LocalAudioMatcher.getTags(vid, item.title)
+            val trackKey = vid.ifEmpty { "${item.title.orEmpty()}:${item.uploaderName.orEmpty()}" }
+            when (pivot) {
+                OfflinePivot.ALBUMS -> {
+                    val albumName = (tags?.album ?: item.albumName)?.trim()?.takeIf { it.isNotBlank() } ?: "Unknown Album"
+                    addTrackToGroup(albumName, albumName, item, trackKey)
+                }
+                OfflinePivot.ARTISTS -> {
+                    val artists = LocalAudioMatcher.extractUniqueArtists(
+                        tags?.artist,
+                        item.uploaderName,
+                        tags?.albumArtist
+                    )
+                    if (artists.isEmpty()) {
+                        addTrackToGroup("unknown_artist", "Unknown Artist", item, trackKey)
+                    } else {
+                        for (artist in artists) {
+                            val canonicalKey = LocalAudioMatcher.canonicalArtistKey(artist)
+                                .ifEmpty { artist.lowercase(Locale.US) }
+                            addTrackToGroup(canonicalKey, artist, item, trackKey)
+                        }
+                    }
+                }
+                OfflinePivot.FOLDERS -> {
+                    val path = LocalAudioMatcher.getLocalPath(vid) ?: vid
+                    val folderName = File(path).parentFile?.name?.takeIf { it.isNotBlank() } ?: "Music"
+                    addTrackToGroup(folderName, folderName, item, trackKey)
+                }
+                OfflinePivot.HOME, OfflinePivot.TRACKS, OfflinePivot.RECENT, OfflinePivot.LOCAL_ONLY -> Unit
+            }
+        }
+
+        val q = rawQuery?.trim().orEmpty()
+        return grouped.entries
+            .map { (groupKey, groupTracks) ->
+                val title = canonicalDisplayNames[groupKey] ?: groupKey
+                val countLabel = if (groupTracks.size == 1) "1 song" else "${groupTracks.size} songs"
+                val thumb = groupTracks.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail.orEmpty()
+                OfflineGroupEntry(
+                    key = "${pivot.name}:$groupKey",
+                    title = title,
+                    subtitle = countLabel,
+                    thumbnailUrl = thumb,
+                    tracks = groupTracks
+                )
+            }
+            .filter {
+                if (q.isEmpty()) true
+                else LocalAudioMatcher.matchesFoldedQuery(it.title, q) ||
+                    it.tracks.any { track ->
+                        val vid = track.url.orEmpty().toID()
+                        val haystack = searchHaystacks?.get(vid.ifEmpty { track.title.orEmpty() })
+                            ?: "${track.title.orEmpty()} ${track.uploaderName.orEmpty()} ${track.albumName.orEmpty()}"
+                        LocalAudioMatcher.matchesFoldedQuery(haystack, q)
+                    }
+            }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    }
+
+    fun filterTrackList(
+        tracks: List<StreamItem>,
+        pivot: OfflinePivot,
+        selectedGroup: OfflineGroupEntry?,
+        curatedIds: Set<String>,
+        modifiedTimestamps: Map<String, Long>,
+        rawQuery: String?,
+        searchHaystacks: Map<String, String>? = null
+    ): List<StreamItem> {
+        var result = tracks
+        if (selectedGroup != null) {
+            val groupUrls = selectedGroup.tracks.mapNotNull { it.url?.toID() }.toHashSet()
+            result = result.filter { it.url?.toID() in groupUrls }
+            if (pivot == OfflinePivot.ALBUMS) {
+                result = result.sortedWith(
+                    compareBy<StreamItem> {
+                        LocalAudioMatcher.getTrackNumberFromFile(it.url.orEmpty().toID(), it.title) ?: Int.MAX_VALUE
+                    }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title.orEmpty() }
+                )
+            }
+        } else {
+            result = when (pivot) {
+                OfflinePivot.RECENT -> result.sortedByDescending { item ->
+                    val vid = item.url.orEmpty().toID()
+                    modifiedTimestamps[vid] ?: 0L
+                }
+                OfflinePivot.LOCAL_ONLY -> result.filter { item ->
+                    val vid = item.url.orEmpty().toID()
+                    val clean = vid.substringBefore("?")
+                    clean !in curatedIds && vid !in curatedIds
+                }
+                else -> result
+            }
+        }
+
+        val q = rawQuery?.trim().orEmpty()
+        if (q.isEmpty()) return result
+        return result.filter { item ->
+            val vid = item.url.orEmpty().toID()
+            val key = vid.ifEmpty { item.title.orEmpty() }
+            val haystack = searchHaystacks?.get(key)
+                ?: buildTrackHaystack(item, LocalAudioMatcher.getTags(vid, item.title))
+            LocalAudioMatcher.matchesFoldedQuery(haystack, q)
+        }
+    }
+
+    /**
+     * Builds curated landing sections for Offline Home:
+     * - [OfflineHomeSections.recent]: recently played tracks first, falling back to recently added files
+     * - [OfflineHomeSections.mostPlayed]: tracks sorted by play count descending
+     * - [OfflineHomeSections.allTracks]: the full list
+     */
+    fun buildHomeSections(
+        tracks: List<StreamItem>,
+        playStats: Map<String, LocalPlayStats>,
+        modifiedTimestamps: Map<String, Long>,
+        maxQuickItems: Int = 5
+    ): OfflineHomeSections {
+        if (tracks.isEmpty()) return OfflineHomeSections(emptyList(), emptyList(), emptyList())
+
+        val playedSorted = tracks
+            .mapNotNull { item ->
+                val vid = item.url.orEmpty().toID()
+                val stats = playStats[vid]
+                val playedAt = stats?.lastPlayedAtMs ?: 0L
+                if (playedAt > 0L) item to playedAt else null
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+
+        val recent = ArrayList<StreamItem>(maxQuickItems)
+        val seenRecentIds = HashSet<String>()
+        for (item in playedSorted) {
+            val vid = item.url.orEmpty().toID()
+            if (seenRecentIds.add(vid)) {
+                recent.add(item)
+                if (recent.size >= maxQuickItems) break
+            }
+        }
+
+        if (recent.size < maxQuickItems) {
+            val addedSorted = tracks.sortedByDescending { item ->
+                val vid = item.url.orEmpty().toID()
+                modifiedTimestamps[vid] ?: 0L
+            }
+            for (item in addedSorted) {
+                val vid = item.url.orEmpty().toID()
+                if (seenRecentIds.add(vid)) {
+                    recent.add(item)
+                    if (recent.size >= maxQuickItems) break
+                }
+            }
+        }
+
+        val mostPlayed = tracks
+            .mapNotNull { item ->
+                val vid = item.url.orEmpty().toID()
+                val stats = playStats[vid]
+                val count = stats?.playCount ?: 0
+                if (count > 0) Triple(item, count, stats?.lastPlayedAtMs ?: 0L) else null
+            }
+            .sortedWith(
+                compareByDescending<Triple<StreamItem, Int, Long>> { it.second }
+                    .thenByDescending { it.third }
+            )
+            .take(maxQuickItems)
+            .map { it.first }
+
+        return OfflineHomeSections(
+            recent = recent,
+            mostPlayed = mostPlayed,
+            allTracks = tracks
+        )
+    }
+}

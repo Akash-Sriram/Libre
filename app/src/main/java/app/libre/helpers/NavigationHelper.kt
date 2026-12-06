@@ -76,9 +76,12 @@ object NavigationHelper {
 
         val cachedIsMusic = playerData.videoId?.let { MusicCategoryCache.get(context, it.toID()) }
 
+        val isOfflineAudio = playerData.isOffline && !forceVideoMode
+
         val finalAudioOnlyPlayerRequested = !forceVideoMode && (
             audioOnlyPlayerRequested ||
             isJioSaavn ||
+            isOfflineAudio ||
             (PlayerHelper.autoMusicAudioMode && (isYtm || cachedIsMusic == true))
         )
 
@@ -95,25 +98,28 @@ object NavigationHelper {
                 // Only clear after current if not keeping the playlist queue
                 if (!playerData.keepQueue) PlayingQueue.clearAfterCurrent()
                 this.forceVideo = forceVideoMode
-                this.playNextVideo(playerData.videoId.toID())
+                if (!this.playNextVideoIfReady(playerData.videoId.toID())) {
+                    this.killPlayerFragment(stopPlayer = false)
+                    return@runOnPlayerFragment false
+                }
 
                 if (finalAudioOnlyPlayerRequested) {
                     // switch to audio only player
                     this.switchToAudioMode()
                 } else {
                     // maximize player
-                    this.binding.playerMotionLayout.transitionToStart()
+                    this.expandFromMini()
                 }
 
                 true
             } catch (e: Exception) {
-                this.onDestroy()
+                this.killPlayerFragment(stopPlayer = false)
                 false
             }
         }
         if (attachedToRunningPlayer) return
 
-        val audioOnlyMode = isJioSaavn || (!forceVideoMode && isYtm && PlayerHelper.autoMusicAudioMode)
+        val audioOnlyMode = isJioSaavn || isOfflineAudio || (!forceVideoMode && isYtm && PlayerHelper.autoMusicAudioMode)
         val attachedToRunningAudioPlayer = activity.runOnAudioPlayerFragment {
             if (playerData.videoId == null) return@runOnAudioPlayerFragment false
 
@@ -121,15 +127,17 @@ object NavigationHelper {
             // Only clear after current if we are NOT keeping the queue
             // (keepQueue=true means PlaylistFragment already set the full queue)
             if (!playerData.keepQueue) PlayingQueue.clearAfterCurrent()
-            this.playNextVideo(playerData.videoId.toID())
+            if (!this.playNextVideoIfReady(playerData.videoId.toID())) {
+                // Controller is not yet connected or was released; start a fresh playback session
+                return@runOnAudioPlayerFragment false
+            }
 
             if (!finalAudioOnlyPlayerRequested && !audioOnlyMode) {
-                // switch to video only player
-                this.switchToVideoMode(playerData.videoId.toID())
+                // switch to video only player without carrying over the previous track's position
+                this.switchToVideoMode(playerData.videoId.toID(), playerData.timestamp)
             } else {
                 // maximize player
-                this.binding.playerMotionLayout.transitionToStart()
-                this.updateBackCallbackPriority()
+                this.expandFromMini()
             }
 
             true
@@ -156,7 +164,8 @@ object NavigationHelper {
         context: Context,
         playlistUrlOrId: String?,
         playlistType: PlaylistType,
-        sharedElementView: View? = null
+        sharedElementView: View? = null,
+        initialPivot: String? = null
     ) {
         if (playlistUrlOrId == null) return
 
@@ -181,12 +190,12 @@ object NavigationHelper {
                 sharedElementView to "playlist_transition_${cleanId}"
             )
             activity.navController.navigate(
-                NavDirections.openPlaylist(cleanId, playlistType),
+                NavDirections.openPlaylist(cleanId, playlistType, initialPivot),
                 extras
             )
         } else {
             activity.navController.navigate(
-                NavDirections.openPlaylist(cleanId, playlistType)
+                NavDirections.openPlaylist(cleanId, playlistType, initialPivot)
             )
         }
     }

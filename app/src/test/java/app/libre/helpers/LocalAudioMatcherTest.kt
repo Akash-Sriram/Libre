@@ -165,4 +165,44 @@ class LocalAudioMatcherTest {
         val id3Frame = "TAG COMM\u0000\u0000Official Source: https://youtu.be/5HPAUsc3ueo\u0000"
         assertEquals("5HPAUsc3ueo", LocalAudioMatcher.extractIdFromText(id3Frame))
     }
+
+    @Test
+    fun testFoldedQueryMatchesTransliteratedAlbumAndTrackNames() {
+        org.junit.Assert.assertTrue(LocalAudioMatcher.matchesFoldedQuery("Thaandavam", "thandavam"))
+        org.junit.Assert.assertTrue(LocalAudioMatcher.matchesFoldedQuery("Anandha Thaandavam", "thandavam"))
+        org.junit.Assert.assertTrue(LocalAudioMatcher.matchesFoldedQuery("Shiva Thaandavam", "shiva thandavam"))
+        org.junit.Assert.assertFalse(LocalAudioMatcher.matchesFoldedQuery("Vikram", "thandavam"))
+    }
+
+    @Test
+    fun testGetLocalPathFastReturnsDirectTitleAndIdMatches() {
+        LocalAudioMatcher.registerTitleMatch("yt123456789", "/storage/music/direct.m4a")
+        LocalAudioMatcher.registerTitlePathForTesting("shiva thaandavam", "/storage/music/Shiva-Thaandavam.mp3")
+
+        assertEquals("/storage/music/direct.m4a", LocalAudioMatcher.getLocalPathFast("yt123456789"))
+        assertEquals("/storage/music/Shiva-Thaandavam.mp3", LocalAudioMatcher.getLocalPathFast("unmapped_id", "Shiva Thaandavam"))
+        assertNull(LocalAudioMatcher.getLocalPathFast("missing_id", "Unknown Song"))
+    }
+
+    @Test
+    fun testSearchLocalTracksFindsStrictlyLocalFileWithFoldedQuery() = kotlinx.coroutines.test.runTest {
+        val tempFile = java.io.File.createTempFile("Shiva-Thaandavam-", ".mp3")
+        try {
+            val path = tempFile.absolutePath
+            LocalAudioMatcher.registerTitleMatch(path, path)
+            LocalAudioMatcher.tagCache[path] = LocalAudioMatcher.LocalAudioTags(
+                artist = "S. P. Balasubramanian",
+                album = "Thaandavam",
+                year = "2012",
+                title = "Shiva Thaandavam"
+            )
+            val hits = LocalAudioMatcher.searchLocalTracks("thandavam")
+            assertEquals(1, hits.size)
+            assertEquals("Shiva Thaandavam", hits.first().title)
+            assertEquals("Thaandavam", hits.first().albumName)
+            assertEquals("offline", hits.first().source)
+        } finally {
+            tempFile.delete()
+        }
+    }
 }

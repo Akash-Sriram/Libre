@@ -5,6 +5,7 @@ import androidx.paging.PagingState
 import app.libre.api.MediaServiceRepository
 import app.libre.api.obj.ContentItem
 import app.libre.extensions.toID
+import app.libre.helpers.LocalAudioMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -17,6 +18,12 @@ class SearchPagingSource(
 
     override suspend fun load(params: LoadParams<String>): LoadResult<String, ContentItem> {
         return try {
+            if (searchFilter == "local") {
+                onSearchSuggestion(null)
+                val localOnly = LocalAudioMatcher.searchLocalTracks(searchQuery, limit = 100)
+                return LoadResult.Page(localOnly, null, null)
+            }
+
             val result = withContext(Dispatchers.IO) {
                 params.key?.let {
                     MediaServiceRepository.instance.getSearchResultsNextPage(
@@ -42,6 +49,21 @@ class SearchPagingSource(
                     if (cleanId.isNotEmpty()) {
                         items.removeAll { it.url.toID() == cleanId }
                         items.add(0, studioMaster.toContentItem())
+                    }
+                }
+            }
+
+            if (params.key == null && searchQuery.isNotBlank() &&
+                searchFilter in listOf("videos", "music_songs", "songs", "jiosaavn", "music_albums", "jiosaavn_albums")
+            ) {
+                val strictLocalMatches = LocalAudioMatcher.searchLocalTracks(searchQuery, limit = 5)
+                    .filter { it.url.startsWith("/") }
+                if (strictLocalMatches.isNotEmpty()) {
+                    val existingUrls = items.map { it.url }.toHashSet()
+                    strictLocalMatches.reversed().forEach { localItem ->
+                        if (localItem.url !in existingUrls) {
+                            items.add(0, localItem)
+                        }
                     }
                 }
             }

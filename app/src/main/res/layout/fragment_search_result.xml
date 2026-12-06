@@ -12,6 +12,82 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
+        <!-- Matching Edge-to-Edge Search Bar Header -->
+        <LinearLayout
+            android:id="@+id/search_result_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="6dp">
+
+            <ImageButton
+                android:id="@+id/btn_result_back"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/rounded_ripple"
+                android:contentDescription="@string/back"
+                android:src="@drawable/ic_arrow_back"
+                app:tint="?attr/colorOnSurface" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/search_query_pill"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                app:cardCornerRadius="22dp"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="6dp">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_search"
+                        app:tint="?attr/colorPrimary" />
+
+                    <TextView
+                        android:id="@+id/search_query_text"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="10dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="?android:attr/textColorPrimary"
+                        android:textSize="14.5sp"
+                        tools:text="thaandavam" />
+
+                    <ImageButton
+                        android:id="@+id/btn_clear_result_query"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="@drawable/rounded_ripple"
+                        android:contentDescription="@string/close"
+                        android:src="@drawable/ic_close"
+                        app:tint="?attr/colorOnSurfaceVariant" />
+
+                </LinearLayout>
+
+            </com.google.android.material.card.MaterialCardView>
+
+        </LinearLayout>
+
         <LinearLayout
             android:id="@+id/search_suggestion_container"
             android:layout_width="match_parent"
@@ -19,7 +95,7 @@
             android:orientation="horizontal"
             android:visibility="gone"
             tools:visibility="visible"
-            android:paddingHorizontal="10dp"
+            android:paddingHorizontal="16dp"
             android:paddingVertical="4dp"
             android:background="?selectableItemBackground">
 
@@ -28,23 +104,21 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 tools:text="@string/did_you_mean"
-                android:textSize="16sp"
-                android:layout_marginEnd="8dp"/>
+                android:textSize="14sp"
+                android:layout_marginEnd="6dp"/>
 
             <TextView
                 android:id="@+id/search_suggestion"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textSize="16sp"
+                android:textSize="14sp"
                 android:textColor="?colorPrimary"
                 android:textStyle="italic"
                 tools:text="'suggestion'" />
 
         </LinearLayout>
 
-
-
-        <!-- 2-Tier Filter Bar: Concept 1 (Source + Type) -->
+        <!-- 2-Tier Filter Bar with borderless Minimal pills -->
         <LinearLayout
             android:id="@+id/filter_container"
             android:layout_width="match_parent"
@@ -52,7 +126,6 @@
             android:orientation="vertical"
             android:paddingBottom="4dp">
 
-            <!-- Tier 1: Source Selector (YouTube | YouTube Music | JioSaavn) -->
             <HorizontalScrollView
                 android:id="@+id/source_filter_bar"
                 android:layout_width="match_parent"
@@ -63,7 +136,8 @@
                     android:id="@+id/source_chip_group"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:paddingHorizontal="12dp"
+                    android:paddingHorizontal="14dp"
+                    app:chipSpacingHorizontal="4dp"
                     app:checkedChip="@id/chip_source_yt"
                     app:selectionRequired="true"
                     app:singleLine="true"
@@ -71,23 +145,27 @@
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_source_yt"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="YouTube" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_source_ytm"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="YouTube Music" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_source_jiosaavn"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="JioSaavn" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_source_local"
+                        style="@style/Chip.Minimal"
+                        android:text="@string/local_source" />
 
                 </com.google.android.material.chip.ChipGroup>
             </HorizontalScrollView>
 
-            <!-- Tier 2: Media Type Selector (Videos | Songs | Albums | Playlists | Channels) -->
             <HorizontalScrollView
                 android:id="@+id/type_filter_bar"
                 android:layout_width="match_parent"
@@ -98,7 +176,7 @@
                     android:id="@+id/type_chip_group"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="14dp"
                     app:chipSpacingHorizontal="4dp"
                     app:checkedChip="@id/chip_type_videos"
                     app:selectionRequired="true"
@@ -107,27 +185,27 @@
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_type_videos"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="Videos" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_type_songs"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="Songs" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_type_albums"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="Albums" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_type_playlists"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="Playlists" />
 
                     <com.google.android.material.chip.Chip
                         android:id="@+id/chip_type_channels"
-                        style="@style/Chip"
+                        style="@style/Chip.Minimal"
                         android:text="Channels" />
 
                 </com.google.android.material.chip.ChipGroup>

@@ -103,6 +103,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     // Reset each time metadata changes (new track) so queued videos are re-evaluated.
     private var autoSwitchChecked: Boolean = false
     private var playerController: MediaController? = null
+    private var pendingVideoId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,13 +119,16 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             OnlinePlayerService::class.java,
         ) {
             if (_binding == null) {
-                it.sendCustomCommand(AbstractPlayerService.stopServiceCommand, Bundle.EMPTY)
                 it.release()
                 return@startMediaService
             }
 
             playerController = it
             handleServiceConnection()
+            pendingVideoId?.let { queuedId ->
+                pendingVideoId = null
+                it.navigateVideo(queuedId)
+            }
         }
     }
 
@@ -198,7 +202,9 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         updateVideoModeButtonState()
 
-        viewModel.systemBarInsets.observe(viewLifecycleOwner) { insets ->
+        val updateMiniBottomMargin = {
+            val insets = viewModel.systemBarInsets.value
+            val bottomOffset = maxOf(insets?.bottom ?: 0, viewModel.bottomNavOffsetPx.value ?: 0)
             if (insets != null) {
                 binding.audioPlayerContent.setPadding(
                     0,
@@ -206,19 +212,21 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     0,
                     insets.bottom + 8f.dpToPx()
                 )
-                try {
-                    val endConstraintSet = binding.playerMotionLayout.getConstraintSet(R.id.end)
-                    endConstraintSet?.setMargin(
-                        R.id.audio_player_container,
-                        androidx.constraintlayout.widget.ConstraintSet.BOTTOM,
-                        10f.dpToPx() + insets.bottom
-                    )
-                    binding.playerMotionLayout.updateState(R.id.end, endConstraintSet)
-                } catch (e: Exception) {
-                    android.util.Log.e("AudioPlayerFragment", "Error updating mini player margin", e)
-                }
+            }
+            try {
+                val endConstraintSet = binding.playerMotionLayout.getConstraintSet(R.id.end)
+                endConstraintSet?.setMargin(
+                    R.id.audio_player_container,
+                    androidx.constraintlayout.widget.ConstraintSet.BOTTOM,
+                    10f.dpToPx() + bottomOffset
+                )
+                binding.playerMotionLayout.updateState(R.id.end, endConstraintSet)
+            } catch (e: Exception) {
+                android.util.Log.e("AudioPlayerFragment", "Error updating mini player margin", e)
             }
         }
+        viewModel.systemBarInsets.observe(viewLifecycleOwner) { updateMiniBottomMargin() }
+        viewModel.bottomNavOffsetPx.observe(viewLifecycleOwner) { updateMiniBottomMargin() }
 
         childFragmentManager.setFragmentResultListener(
             ChaptersBottomSheet.SEEK_TO_POSITION_REQUEST_KEY,
@@ -247,13 +255,14 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             }
         }
 
+        attachHorizontalSkipGesture(binding.thumbnail)
+        attachHorizontalSkipGesture(binding.miniPlayerControls)
+
         binding.shuffleBTN.setOnClickListener {
             it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-            val currentIndex = PlayingQueue.currentIndex()
-            val start = currentIndex + 1
-            val count = PlayingQueue.size() - start
-            if (count > 0) {
-                PlayingQueue.shuffleUpcoming()
+            if (PlayingQueue.size() > 1) {
+                PlayingQueue.toggleShuffle()
+                updateShuffleButtonState()
                 it.animate().rotationBy(360f).setDuration(400).start()
             }
         }
@@ -285,6 +294,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.miniPlayerNext.addSpringTouchFeedback()
 
         updateRepeatButtonState()
+        updateShuffleButtonState()
 
         binding.thumbnail.setOnLongClickListener {
             showMoreOptionsSheet()
@@ -316,9 +326,50 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     private fun updateVideoModeButtonState() {
         val currentId = PlayingQueue.getCurrent()?.url?.toID()
         val isJioSaavn = JioSaavnHelper.isJioSaavn(currentId, isOffline)
+        val hideVideoButton = isOffline || isJioSaavn
         _binding?.openVideo?.apply {
-            isEnabled = !isJioSaavn
-            alpha = if (isJioSaavn) 0.38f else 1.0f
+            isVisible = !hideVideoButton
+            isEnabled = !hideVideoButton
+        }
+        _binding?.rewindBTN?.isVisible = true
+        _binding?.forwardBTN?.isVisible = true
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachHorizontalSkipGesture(targetView: View) {
+        val detector = android.view.GestureDetector(
+            targetView.context,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onFling(
+                    e1: android.view.MotionEvent?,
+                    e2: android.view.MotionEvent,
+                    velocityX: Float,
+                    velocityY: Float
+                ): Boolean {
+                    val startX = e1?.x ?: return false
+                    val dx = e2.x - startX
+                    val dy = e2.y - (e1.y)
+                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy) &&
+                        kotlin.math.abs(dx) > 90f &&
+                        kotlin.math.abs(velocityX) > 200f
+                    ) {
+                        targetView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (dx < 0) {
+                            val nextId = PlayingQueue.getNext()
+                            if (nextId != null) playNextVideo(nextId) else playerController?.seekToNextMediaItem()
+                        } else {
+                            val prevId = PlayingQueue.getPrev()
+                            if (prevId != null) playNextVideo(prevId) else playerController?.seekToPreviousMediaItem()
+                        }
+                        return true
+                    }
+                    return false
+                }
+            }
+        )
+        targetView.setOnTouchListener { _, event ->
+            detector.onTouchEvent(event)
+            false
         }
     }
 
@@ -347,13 +398,28 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.repeatBTN.contentDescription = getString(contentDescRes)
     }
 
-    fun switchToVideoMode(videoId: String) {
+    private fun updateShuffleButtonState() {
+        val binding = _binding ?: return
+        val context = binding.root.context
+        val tintColor = if (PlayingQueue.isShuffled) {
+            ThemeHelper.getThemeColor(context, androidx.appcompat.R.attr.colorPrimary)
+        } else {
+            ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant)
+        }
+        binding.shuffleBTN.setIconTint(android.content.res.ColorStateList.valueOf(tintColor))
+    }
+
+    fun switchToVideoMode(videoId: String, timestampOverride: Long? = null) {
         if (JioSaavnHelper.isJioSaavn(videoId, isOffline)) return
-        val currentPos = playerController?.currentPosition ?: 0L
+        val hasConnectedController = playerController?.isConnected == true
+        val targetTimestamp = timestampOverride ?: (playerController?.currentPosition ?: 0L)
         playerController?.sendCustomCommand(
             AbstractPlayerService.runPlayerActionCommand,
             Bundle().apply {
                 putBoolean(PlayerCommand.TOGGLE_AUDIO_ONLY_MODE.name, false)
+                if (timestampOverride != null) {
+                    putBoolean(IntentData.alreadyStarted, true)
+                }
             }
         )
 
@@ -368,10 +434,10 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             playerData = PlayerData(
                 videoId = videoId,
                 isOffline = isOffline,
-                timestamp = currentPos,
+                timestamp = targetTimestamp,
                 forceVideo = true
             ),
-            alreadyStarted = true
+            alreadyStarted = hasConnectedController
         )
     }
 
@@ -379,6 +445,8 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         viewModel.isMiniPlayerVisible.value = false
 
         if (stopPlayer) {
+            context?.let { app.libre.helpers.QueuePersistenceHelper.clearState(it) }
+            PlayingQueue.clear()
             playerController?.sendCustomCommand(
                 AbstractPlayerService.stopServiceCommand,
                 Bundle.EMPTY
@@ -392,13 +460,45 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         // Guard against fragment being detached before the swipe animation callback fires.
         if (!isAdded || isRemoving || isStateSaved) return
-        requireActivity().supportFragmentManager.commit {
+        requireActivity().supportFragmentManager.commit(allowStateLoss = true) {
             remove(this@AudioPlayerFragment)
         }
     }
 
     fun playNextVideo(videoId: String) {
-        playerController?.navigateVideo(videoId)
+        val controller = playerController
+        if (controller != null && controller.isConnected) {
+            pendingVideoId = null
+            controller.navigateVideo(videoId)
+        } else {
+            pendingVideoId = videoId
+        }
+    }
+
+    /**
+     * Navigates to [videoId] on the active controller when connected.
+     * Returns false if the controller is not yet bound so the caller can start a fresh session.
+     */
+    fun playNextVideoIfReady(videoId: String): Boolean {
+        val controller = playerController ?: return false
+        if (!controller.isConnected) return false
+        pendingVideoId = null
+        controller.navigateVideo(videoId)
+        return true
+    }
+
+    /**
+     * Expands the audio player and host container from the minimized mini-player state.
+     */
+    fun expandFromMini() {
+        val b = _binding ?: return
+        b.audioPlayerContainer.isClickable = true
+        b.playerMotionLayout.setTransition(R.id.start, R.id.end)
+        b.playerMotionLayout.transitionToStart()
+        baseActivity.setPlayerContainerProgress(0f)
+        baseActivity.maximizePlayerContainerLayout()
+        commonPlayerViewModel.updateExpansionState(app.libre.ui.models.PlayerExpansionState.Expanded)
+        updateBackCallbackPriority()
     }
 
     override fun isPlayerExpanded(): Boolean {
@@ -708,6 +808,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         val duration = playerController?.duration?.takeIf { it > 0 } ?: let {
             // if there's no duration available, clear everything
             binding.timeBar.value = 0f
+            binding.miniPlayerProgress.progress = 0
             binding.duration.text = ""
             binding.currentPosition.text = ""
             handler.postDelayed(this::updateSeekBar, 100)
@@ -720,6 +821,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.currentPosition.text = DateUtils.formatElapsedTime(
             (currentPosition / 1000).toLong()
         )
+
+        val durationSec = (duration / 1000).toInt().coerceAtLeast(1)
+        val posSec = (currentPosition / 1000).toInt().coerceIn(0, durationSec)
+        binding.miniPlayerProgress.max = durationSec
+        binding.miniPlayerProgress.progress = posSec
 
         // update the time bar current value and maximum value
         binding.timeBar.valueTo = (duration / 1000).toFloat()
@@ -768,8 +874,13 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     }
                 chaptersModel.chaptersLiveData.value = chapters
 
+                val metaVideoId = mediaMetadata.extras?.getString(IntentData.videoId)?.toID()
+                if (!metaVideoId.isNullOrBlank() && PlayingQueue.getCurrent()?.url?.toID() != metaVideoId) {
+                    PlayingQueue.getItem(metaVideoId)?.let { PlayingQueue.updateCurrent(it) }
+                }
+
                 val currentVideo = PlayingQueue.getCurrent()
-                val videoId = currentVideo?.url?.toID()
+                val videoId = currentVideo?.url?.toID() ?: metaVideoId
                 viewModel.updateCurrentTrack(currentVideo, isAudioOnly = true)
 
                 val binding = _binding
