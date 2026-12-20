@@ -310,21 +310,25 @@ object UpdateHelper {
                     notificationManager.notify(notificationId, notificationBuilder.build())
                 }
 
+                val installedViaSession = installWithPackageInstaller(context, apkFile)
+
                 withContext(Dispatchers.Main) {
                     onComplete?.invoke()
-                    Toast.makeText(context, "Update downloaded. Tap to install...", Toast.LENGTH_LONG).show()
-                    try {
-                        context.startActivity(installIntent)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
+                    if (!installedViaSession) {
+                        Toast.makeText(context, "Update downloaded. Tap to install...", Toast.LENGTH_LONG).show()
                         try {
-                            val browserIntent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://github.com/Akash-Sriram/Libre/releases/latest")
-                            ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-                            context.startActivity(browserIntent)
-                        } catch (ex: Exception) {
-                            Toast.makeText(context, "Install failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                            context.startActivity(installIntent)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                            try {
+                                val browserIntent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://github.com/Akash-Sriram/Libre/releases/latest")
+                                ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                                context.startActivity(browserIntent)
+                            } catch (ex: Exception) {
+                                Toast.makeText(context, "Install failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                 }
@@ -336,6 +340,53 @@ object UpdateHelper {
                     Toast.makeText(context, "Download failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    private fun installWithPackageInstaller(context: Context, apkFile: File): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return false
+        if (!context.packageManager.canRequestPackageInstalls()) return false
+
+        return try {
+            val packageInstaller = context.packageManager.packageInstaller
+            val params = android.content.pm.PackageInstaller.SessionParams(
+                android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            ).apply {
+                setAppPackageName(context.packageName)
+                setRequireUserAction(
+                    android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+                )
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    setRequestUpdateOwnership(true)
+                }
+            }
+            val sessionId = packageInstaller.createSession(params)
+            packageInstaller.openSession(sessionId).use { session ->
+                apkFile.inputStream().use { input ->
+                    session.openWrite("base.apk", 0, apkFile.length()).use { output ->
+                        input.copyTo(output)
+                        session.fsync(output)
+                    }
+                }
+                val callbackIntent = Intent(context, UpdateInstallReceiver::class.java)
+                val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        android.app.PendingIntent.FLAG_MUTABLE
+                    } else {
+                        0
+                    }
+                val statusReceiver = android.app.PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    callbackIntent,
+                    flags
+                )
+                session.commit(statusReceiver.intentSender)
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
         }
     }
 
