@@ -4,8 +4,10 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import app.libre.constants.PreferenceKeys
 import app.libre.extensions.toID
 import app.libre.helpers.NavigationHelper
+import app.libre.helpers.PreferenceHelper
 import app.libre.parcelable.PlayerData
 import app.libre.services.OnlinePlayerService
 import app.libre.ui.activities.MainActivity
@@ -42,6 +44,8 @@ class PlayerMiniPlayerFlowTest {
 
         // Bind a real OnlinePlayerService instance so MediaController in fragments can connect
         val app = ApplicationProvider.getApplicationContext<Application>()
+        PreferenceHelper.initialize(app)
+        PreferenceHelper.putBoolean(PreferenceKeys.ONBOARDING_COMPLETED, true)
         val serviceController = Robolectric.buildService(OnlinePlayerService::class.java).create()
         service = serviceController.get()
         val serviceIntent = Intent(androidx.media3.session.MediaLibraryService.SERVICE_INTERFACE).apply {

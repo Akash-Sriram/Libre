@@ -16,6 +16,9 @@ import app.libre.extensions.serializable
 import app.libre.extensions.toID
 import app.libre.helpers.ClipboardHelper
 import app.libre.helpers.PreferenceHelper
+import app.libre.helpers.ShareHelper.YOUTUBE_FRONTEND_URL
+import app.libre.helpers.ShareHelper.YOUTUBE_MUSIC_URL
+import app.libre.helpers.ShareHelper.YOUTUBE_SHORT_URL
 import app.libre.obj.ShareData
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
@@ -209,11 +212,5 @@ class ShareDialog : DialogFragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         shareBinding = null
-    }
-
-    companion object {
-        const val YOUTUBE_FRONTEND_URL = "https://www.youtube.com"
-        const val YOUTUBE_MUSIC_URL = "https://music.youtube.com"
-        const val YOUTUBE_SHORT_URL = "https://youtu.be"
     }
 }

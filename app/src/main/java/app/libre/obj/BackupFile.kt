@@ -1,5 +1,6 @@
 package app.libre.obj
 
+import app.libre.db.obj.LocalPlayStats
 import app.libre.db.obj.LocalPlaylistWithVideos
 import app.libre.db.obj.PlaylistBookmark
 import app.libre.db.obj.SearchHistoryItem
@@ -27,5 +28,6 @@ data class BackupFile(
     var preferences: List<PreferenceItem>? = null,
 
     var localPlaylists: List<LocalPlaylistWithVideos>? = null,
-    var playlists: List<PipedImportPlaylist>? = null
+    var playlists: List<PipedImportPlaylist>? = null,
+    var localPlayStats: List<LocalPlayStats>? = null
 )

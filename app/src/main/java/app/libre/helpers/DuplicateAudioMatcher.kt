@@ -68,7 +68,7 @@ object DuplicateAudioMatcher {
 
         var cleanTitle = cleanString(rawTitle)
         val cleanAlbum = cleanString(rawAlbum)
-        val cleanArtist = cleanString(rawArtist.replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), ""))
+        val cleanArtist = cleanString(LocalArtistFormatter.stripTopicSuffix(rawArtist))
 
         if (cleanAlbum.isNotEmpty() && cleanTitle.startsWith(cleanAlbum) && cleanTitle.length > cleanAlbum.length) {
             cleanTitle = cleanTitle.removePrefix(cleanAlbum).trim()

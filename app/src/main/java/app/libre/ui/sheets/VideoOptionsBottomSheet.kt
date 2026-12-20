@@ -55,7 +55,7 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
 
             val album = tags?.album ?: streamItem.albumName.orEmpty().trim()
             val year = tags?.year
-            val rawArtist = (tags?.artist ?: streamItem.uploaderName.orEmpty()).replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "").trim()
+            val rawArtist = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(tags?.artist ?: streamItem.uploaderName)
             val artist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist) ?: rawArtist
 
             subtitleText = when {
@@ -69,7 +69,7 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         } else {
             // Online search results, albums, public playlists: direct authentic online metadata
             displayTitle = streamItem.title.orEmpty()
-            val rawArtist = streamItem.uploaderName.orEmpty().replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "").trim()
+            val rawArtist = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
             val artist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist) ?: rawArtist
             val album = streamItem.albumName.orEmpty().trim()
 
@@ -145,6 +145,32 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                 }
             }
 
+            binding.actionInstantMix.isVisible = true
+            binding.actionInstantMix.addSpringTouchFeedback()
+            binding.actionInstantMix.setOnClickListener {
+                val activity = activity ?: return@setOnClickListener
+                val appCtx = activity.applicationContext
+                dismiss()
+                activity.lifecycleScope.launch {
+                    val queue = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        app.libre.helpers.LocalAudioMatcher.ensureLoaded(appCtx)
+                        val allTracks = app.libre.helpers.LocalAudioMatcher.getAllOfflineStreamItems()
+                        val stats = app.libre.helpers.LocalPlayStatsHelper.loadPlayStatsMap()
+                        app.libre.helpers.OfflineLibraryHelper.buildInstantMix(streamItem, allTracks, stats)
+                    }
+                    if (queue.isEmpty()) return@launch
+                    PlayingQueue.setStreams(queue)
+                    NavigationHelper.navigateVideo(
+                        activity,
+                        playerData = PlayerData(
+                            videoId = queue.first().url.orEmpty().toID().ifBlank { videoId },
+                            timestamp = 0L
+                        ),
+                        audioOnlyPlayerRequested = true
+                    )
+                }
+            }
+
             binding.actionAudioInfo.isVisible = true
             binding.actionAudioInfo.addSpringTouchFeedback()
             binding.actionAudioInfo.setOnClickListener {
@@ -152,8 +178,13 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                 val resolvedPath = if (videoId.startsWith("/")) videoId else app.libre.helpers.LocalAudioMatcher.getLocalPathFast(videoId)
                 if (resolvedPath.isNullOrBlank()) return@setOnClickListener
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        app.libre.helpers.LocalAudioTagReader.readAudioTechInfo(resolvedPath)
+                    val (info, stats) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val tech = app.libre.helpers.LocalAudioTagReader.readAudioTechInfo(resolvedPath)
+                        val key = app.libre.helpers.LocalPlayStatsHelper.normalizeKey(videoId)
+                        val st = runCatching {
+                            app.libre.db.DatabaseHolder.Database.localPlayStatsDao().getByKey(key)
+                        }.getOrNull()
+                        tech to st
                     }
                     if (!isAdded || info == null) return@launch
                     val sizeText = android.text.format.Formatter.formatShortFileSize(ctx, info.fileSizeBytes)
@@ -169,6 +200,10 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                         if (info.sampleRateHz > 0) appendLine("Sample rate: ${info.sampleRateHz} Hz")
                         appendLine("Channels: $channelLabel")
                         appendLine("Size: $sizeText")
+                        if (stats != null) {
+                            appendLine("Plays: ${stats.playCount} · Skips: ${stats.skipCount}")
+                            if (stats.isFavorite) appendLine("Favorite: Yes")
+                        }
                         append("Path: ${info.filePath}")
                     }
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
@@ -304,7 +339,7 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                         }
 
                         if (resolvedId.isNullOrBlank()) {
-                            val rawArtist = (streamItem.uploaderName ?: "").replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "").trim()
+                            val rawArtist = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
                             val artist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist) ?: rawArtist
                             var targetAlbum = albumName
                             if (targetAlbum.isNullOrBlank()) {

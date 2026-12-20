@@ -398,7 +398,7 @@ class MainActivity : AbstractPlayerHostActivity() {
             // if it's an audio only session, attempt to maximize the audio player or create a new one
             if (runOnAudioPlayerFragment { binding.playerMotionLayout.transitionToStart(); true }) return
 
-            val offlinePlayer = intent!!.getBooleanExtra(IntentData.offlinePlayer, false)
+            val offlinePlayer = intent?.getBooleanExtra(IntentData.offlinePlayer, false) ?: false
             NavigationHelper.openAudioPlayerFragment(this, offlinePlayer = offlinePlayer)
             return
         }
@@ -425,8 +425,30 @@ class MainActivity : AbstractPlayerHostActivity() {
         restoreLastPlaybackIfAvailable()
     }
 
+    override fun onResume() {
+        super.onResume()
+        attachMiniPlayerIfServiceRunning()
+    }
+
+    private fun attachMiniPlayerIfServiceRunning() {
+        if (isFinishing || isDestroyed) return
+        if (supportFragmentManager.fragments.any { it is AudioPlayerFragment || it is PlayerFragment }) return
+        if (app.libre.services.OnlinePlayerService.isServiceRunning && app.libre.util.PlayingQueue.isNotEmpty()) {
+            val isOffline = app.libre.services.OnlinePlayerService.isOfflineSession
+            NavigationHelper.openAudioPlayerFragment(
+                context = this,
+                offlinePlayer = isOffline,
+                minimizeByDefault = true,
+                noAutoVideoSwitch = isOffline
+            )
+        }
+    }
+
     private fun restoreLastPlaybackIfAvailable() {
-        if (app.libre.util.PlayingQueue.isNotEmpty()) return
+        if (app.libre.util.PlayingQueue.isNotEmpty()) {
+            attachMiniPlayerIfServiceRunning()
+            return
+        }
         if (supportFragmentManager.fragments.any { it is AudioPlayerFragment || it is PlayerFragment }) return
 
         lifecycleScope.launch(Dispatchers.IO) {

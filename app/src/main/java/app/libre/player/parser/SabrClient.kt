@@ -9,7 +9,7 @@ import app.libre.LibreApp
 import app.libre.api.poToken.PoTokenGenerator
 import app.libre.player.manifest.Representation
 import app.libre.player.manifest.SabrManifest
-import app.libre.ui.dialogs.ShareDialog
+import app.libre.helpers.ShareHelper
 import com.google.protobuf.ByteString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -218,8 +218,8 @@ class SabrClient private constructor(
                 .addHeader("Content-Type", CONTENT_TYPE)
                 .addHeader("Accept-Encoding", ENCODING)
                 .addHeader("Accept", ACCEPT)
-                .addHeader("Origin", ShareDialog.YOUTUBE_FRONTEND_URL)
-                .addHeader("Referer", "${ShareDialog.YOUTUBE_FRONTEND_URL}/")
+                .addHeader("Origin", ShareHelper.YOUTUBE_FRONTEND_URL)
+                .addHeader("Referer", "${ShareHelper.YOUTUBE_FRONTEND_URL}/")
                 .addHeader("User-Agent", USER_AGENT)
                 .build()
             chain.proceed(request)

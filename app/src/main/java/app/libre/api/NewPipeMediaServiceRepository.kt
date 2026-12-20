@@ -24,7 +24,7 @@ import app.libre.extensions.sha256Sum
 import app.libre.extensions.toID
 import app.libre.helpers.NewPipeExtractorInstance
 import app.libre.helpers.PlayerHelper
-import app.libre.ui.dialogs.ShareDialog.Companion.YOUTUBE_FRONTEND_URL
+import app.libre.helpers.ShareHelper.YOUTUBE_FRONTEND_URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext

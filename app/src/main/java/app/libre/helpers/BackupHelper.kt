@@ -105,6 +105,7 @@ object BackupHelper {
         val backupFile = BackupFile()
         backupFile.playlistBookmarks = Database.playlistBookmarkDao().getAll()
         backupFile.localPlaylists = Database.localPlaylistsDao().getAll()
+        backupFile.localPlayStats = Database.localPlayStatsDao().getAll()
         backupFile.preferences = PreferenceHelper.settings.all
             .filter { (key, _) -> key in EXPORTED_PREFERENCE_KEYS }
             .map { (key, value) ->
@@ -267,6 +268,28 @@ object BackupHelper {
                     Database.localPlaylistsDao().addPlaylistVideo(playlistItem.copy(id = 0))
                 }
             }
+        }
+
+        backupFile.localPlayStats?.takeIf { it.isNotEmpty() }?.let { incomingStats ->
+            val existingByKey = Database.localPlayStatsDao().getAll().associateBy { it.trackKey }
+            val merged = incomingStats.map { inc ->
+                val cur = existingByKey[inc.trackKey]
+                if (cur == null) {
+                    inc
+                } else {
+                    cur.copy(
+                        playCount = maxOf(cur.playCount, inc.playCount),
+                        lastPlayedAtMs = maxOf(cur.lastPlayedAtMs, inc.lastPlayedAtMs),
+                        isFavorite = cur.isFavorite || inc.isFavorite,
+                        skipCount = maxOf(cur.skipCount, inc.skipCount),
+                        lastSkippedAtMs = maxOf(cur.lastSkippedAtMs, inc.lastSkippedAtMs),
+                        totalListenMs = maxOf(cur.totalListenMs, inc.totalListenMs),
+                        firstPlayedAtMs = listOf(cur.firstPlayedAtMs, inc.firstPlayedAtMs)
+                            .filter { it > 0L }.minOrNull() ?: 0L
+                    )
+                }
+            }
+            Database.localPlayStatsDao().upsertAll(merged)
         }
 
         restorePreferences(context, backupFile.preferences)

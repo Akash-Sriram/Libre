@@ -236,6 +236,15 @@ object DatabaseHolder {
         }
     }
 
+    private val MIGRATION_37_38 = object : Migration(37, 38) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `localPlayStats` ADD COLUMN `skipCount` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `localPlayStats` ADD COLUMN `lastSkippedAtMs` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `localPlayStats` ADD COLUMN `totalListenMs` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `localPlayStats` ADD COLUMN `firstPlayedAtMs` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     val Database by lazy {
         migrateDatabaseFileIfNeeded(LibreApp.instance)
         Room.databaseBuilder(LibreApp.instance, AppDatabase::class.java, DATABASE_NAME)
@@ -260,7 +269,8 @@ object DatabaseHolder {
                 MIGRATION_33_34,
                 MIGRATION_34_35,
                 MIGRATION_35_36,
-                MIGRATION_36_37
+                MIGRATION_36_37,
+                MIGRATION_37_38
             )
             .fallbackToDestructiveMigration(false)
             .build()

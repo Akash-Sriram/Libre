@@ -62,7 +62,8 @@ open class OnlinePlayerService : AbstractPlayerService() {
      */
     private var streams: Streams? = null
 
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val serviceJob = kotlinx.coroutines.SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.IO + serviceJob)
 
     /*
     Current job that's loading a new video (the value is null if no video is loading at the moment).
@@ -126,7 +127,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 videoId == id && exoPlayer?.isPlaying == true
             }
             if (stillPlaying) {
-                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(id)
+                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(id, listenMs = PLAY_COUNT_THRESHOLD_MS)
             }
         }
     }
@@ -154,6 +155,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 audioStreamIndex = 0
                 isCurrentTrackOffline = transitionedId.startsWith("/") ||
                     app.libre.helpers.LocalAudioMatcher.getLocalPath(transitionedId) != null
+                isOfflineSession = isCurrentTrackOffline
                 PlayingQueue.getItem(transitionedId)?.let { PlayingQueue.updateCurrent(it) }
                 updatePlaylistMetadata {
                     setExtras(Bundle().apply {
@@ -169,6 +171,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            isActivelyPlayingAudio = isPlaying && isAudioOnlyPlayer
             if (isPlaying) {
                 schedulePlayCount(videoId)
             } else {
@@ -447,8 +450,16 @@ open class OnlinePlayerService : AbstractPlayerService() {
         persistPlaybackSnapshot()
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        isServiceRunning = true
+    }
+
     override fun onDestroy() {
+        isServiceRunning = false
+        isActivelyPlayingAudio = false
         playCountJob?.cancel()
+        serviceJob.cancel()
         persistPlaybackSnapshot()
         super.onDestroy()
     }
@@ -535,6 +546,13 @@ open class OnlinePlayerService : AbstractPlayerService() {
     }
 
     override fun navigateVideo(videoId: String) {
+        val previousId = if (hasVideoId()) this.videoId else null
+        val prevPos = exoPlayer?.currentPosition ?: 0L
+        val prevDuration = exoPlayer?.duration ?: 0L
+        if (previousId != null && previousId != videoId && prevPos in 500L until PLAY_COUNT_THRESHOLD_MS && prevDuration > 30_000L) {
+            app.libre.helpers.LocalPlayStatsHelper.recordSkipAsync(previousId, listenMs = prevPos)
+        }
+
         this.streams = null
         this.audioStreamIndex = 0
         this.playCountJob?.cancel()
@@ -545,6 +563,18 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
     companion object {
         private const val PLAY_COUNT_THRESHOLD_MS = 15_000L
+
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
+        @Volatile
+        var isOfflineSession: Boolean = false
+            private set
+
+        @Volatile
+        var isActivelyPlayingAudio: Boolean = false
+            private set
     }
 
     /**

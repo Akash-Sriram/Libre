@@ -14,6 +14,10 @@ object LocalArtistFormatter {
     private val COMPACT_KEY_REGEX = Regex("""[^a-z0-9]""")
     private val LEADING_TRACK_CHECK_REGEX = Regex("""^\d{1,3}[\s.\-_]""")
 
+    /** Strips YouTube auto-generated " - Topic" suffix and trims whitespace. */
+    fun stripTopicSuffix(raw: String?): String =
+        raw?.replace(TOPIC_SUFFIX_REGEX, "")?.trim().orEmpty()
+
     /**
      * Splits multi-artist credit strings (delimited by `,`, `;`, `/`, `\`, null byte,
      * `&`, `feat.` / `ft.`) into clean individual artist names.
@@ -22,7 +26,7 @@ object LocalArtistFormatter {
         if (raw.isNullOrBlank()) return emptyList()
         return raw
             .split(ARTIST_TAG_SPLIT_REGEX)
-            .map { it.replace(TOPIC_SUFFIX_REGEX, "").trim() }
+            .map { stripTopicSuffix(it) }
             .filter {
                 it.isNotEmpty() &&
                     !it.equals("various", ignoreCase = true) &&

@@ -1,8 +1,8 @@
 package app.libre.extensions
 
-import app.libre.ui.dialogs.ShareDialog.Companion.YOUTUBE_FRONTEND_URL
-import app.libre.ui.dialogs.ShareDialog.Companion.YOUTUBE_MUSIC_URL
-import app.libre.ui.dialogs.ShareDialog.Companion.YOUTUBE_SHORT_URL
+import app.libre.helpers.ShareHelper.YOUTUBE_FRONTEND_URL
+import app.libre.helpers.ShareHelper.YOUTUBE_MUSIC_URL
+import app.libre.helpers.ShareHelper.YOUTUBE_SHORT_URL
 
 private val PLAYLIST_ID_REGEX = Regex("""[?&]list=([a-zA-Z0-9_-]+)""")
 private val YT_VIDEO_ID_REGEX = Regex("""(?:(?:https?://)?(?:www\.|music\.|m\.)?youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|v/|embed/)|(?:https?://)?youtu\.be/)([a-zA-Z0-9_-]{11})""")

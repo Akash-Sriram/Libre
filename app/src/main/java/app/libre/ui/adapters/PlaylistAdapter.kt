@@ -69,8 +69,6 @@ class PlaylistAdapter(
     }
 
     companion object {
-        private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE)
-
         /**
          * Shared binder for track rows so [PlaylistAdapter] and [OfflineHomeAdapter] stay consistent.
          */
@@ -111,14 +109,15 @@ class PlaylistAdapter(
                         album.isNotEmpty() -> album
                         !year.isNullOrBlank() -> year
                         else -> {
-                            val rawArtist = (tags?.artist ?: streamItem.uploaderName.orEmpty())
-                                .replace(TOPIC_SUFFIX_REGEX, "").trim()
+                            val rawArtist = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(
+                                tags?.artist ?: streamItem.uploaderName
+                            )
                             app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist) ?: rawArtist
                         }
                     }
                 } else {
                     displayTitle = streamItem.title.orEmpty()
-                    val rawArtist = streamItem.uploaderName.orEmpty().replace(TOPIC_SUFFIX_REGEX, "").trim()
+                    val rawArtist = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
                     val cleanArtist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist) ?: rawArtist
                     val album = streamItem.albumName.orEmpty().trim()
 

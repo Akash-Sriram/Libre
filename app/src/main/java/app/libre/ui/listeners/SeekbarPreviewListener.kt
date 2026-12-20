@@ -27,6 +27,7 @@ class SeekbarPreviewListener(
 ) : TimeBar.OnScrubListener {
     private var lastPreviewPosition = Long.MAX_VALUE
     private var prevProcessPreviewJob : Job? = null
+    private val previewScope = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     override fun onScrubStart(timeBar: TimeBar, position: Long) {
         processPreview(position)
@@ -74,7 +75,7 @@ class SeekbarPreviewListener(
      */
     private fun processPreview(position: Long) {
         prevProcessPreviewJob?.cancel()
-        prevProcessPreviewJob = CoroutineScope(Dispatchers.IO).launch {
+        prevProcessPreviewJob = previewScope.launch {
             lastPreviewPosition = position
 
             val frame = timeFrameReceiver.getFrameAtTime(position)

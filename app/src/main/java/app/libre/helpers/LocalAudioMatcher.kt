@@ -1005,7 +1005,7 @@ object LocalAudioMatcher {
             playlistTracksMap["$artistNorm $normalizedQuery"]?.let { return it }
             playlistTracksMap["$normalizedQuery $artistNorm"]?.let { return it }
 
-            val primaryArtist = artistNorm.split(Regex("""\b(feat|ft|with|and)\b|[,&]"""))
+            val primaryArtist = artistNorm.split(ARTIST_SPLIT_REGEX)
                 .firstOrNull()?.trim().orEmpty()
             if (primaryArtist.isNotEmpty() && primaryArtist != artistNorm) {
                 playlistTracksMap["$primaryArtist $normalizedQuery"]?.let { return it }

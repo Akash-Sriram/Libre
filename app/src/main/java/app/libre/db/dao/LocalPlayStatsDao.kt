@@ -18,17 +18,33 @@ interface LocalPlayStatsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: LocalPlayStats)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<LocalPlayStats>)
+
     @Transaction
-    suspend fun recordPlay(trackKey: String, playedAtMs: Long) {
+    suspend fun recordPlay(trackKey: String, playedAtMs: Long, listenMs: Long = 0L) {
         val existing = getByKey(trackKey)
         val nextCount = (existing?.playCount ?: 0) + 1
         val nextPlayedAt = maxOf(existing?.lastPlayedAtMs ?: 0L, playedAtMs)
+        val firstPlayed = existing?.firstPlayedAtMs?.takeIf { it > 0L } ?: playedAtMs
         upsert(
-            LocalPlayStats(
-                trackKey = trackKey,
+            (existing ?: LocalPlayStats(trackKey = trackKey)).copy(
                 playCount = nextCount,
                 lastPlayedAtMs = nextPlayedAt,
-                isFavorite = existing?.isFavorite ?: false
+                totalListenMs = (existing?.totalListenMs ?: 0L) + listenMs.coerceAtLeast(0L),
+                firstPlayedAtMs = firstPlayed
+            )
+        )
+    }
+
+    @Transaction
+    suspend fun recordSkip(trackKey: String, skippedAtMs: Long, listenMs: Long = 0L) {
+        val existing = getByKey(trackKey)
+        upsert(
+            (existing ?: LocalPlayStats(trackKey = trackKey)).copy(
+                skipCount = (existing?.skipCount ?: 0) + 1,
+                lastSkippedAtMs = maxOf(existing?.lastSkippedAtMs ?: 0L, skippedAtMs),
+                totalListenMs = (existing?.totalListenMs ?: 0L) + listenMs.coerceAtLeast(0L)
             )
         )
     }
@@ -38,12 +54,7 @@ interface LocalPlayStatsDao {
         val existing = getByKey(trackKey)
         val nextFav = !(existing?.isFavorite ?: false)
         upsert(
-            LocalPlayStats(
-                trackKey = trackKey,
-                playCount = existing?.playCount ?: 0,
-                lastPlayedAtMs = existing?.lastPlayedAtMs ?: 0L,
-                isFavorite = nextFav
-            )
+            (existing ?: LocalPlayStats(trackKey = trackKey)).copy(isFavorite = nextFav)
         )
         return nextFav
     }
