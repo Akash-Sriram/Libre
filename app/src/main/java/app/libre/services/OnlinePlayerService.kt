@@ -154,6 +154,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 audioStreamIndex = 0
                 isCurrentTrackOffline = transitionedId.startsWith("/") ||
                     app.libre.helpers.LocalAudioMatcher.getLocalPath(transitionedId) != null
+                isOfflineSession = isCurrentTrackOffline
                 PlayingQueue.getItem(transitionedId)?.let { PlayingQueue.updateCurrent(it) }
                 updatePlaylistMetadata {
                     setExtras(Bundle().apply {
@@ -447,7 +448,13 @@ open class OnlinePlayerService : AbstractPlayerService() {
         persistPlaybackSnapshot()
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        isServiceRunning = true
+    }
+
     override fun onDestroy() {
+        isServiceRunning = false
         playCountJob?.cancel()
         persistPlaybackSnapshot()
         super.onDestroy()
@@ -552,6 +559,14 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
     companion object {
         private const val PLAY_COUNT_THRESHOLD_MS = 15_000L
+
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
+        @Volatile
+        var isOfflineSession: Boolean = false
+            private set
     }
 
     /**

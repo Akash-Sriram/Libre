@@ -583,6 +583,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             updateBackCallbackPriority()
         } else {
             commonPlayerViewModel.updateExpansionState(app.libre.ui.models.PlayerExpansionState.Collapsed(1.0f))
+            commonPlayerViewModel.isMiniPlayerVisible.value = true
             binding.playerMotionLayout.progress = 1f
             binding.playerMotionLayout.transitionToEnd()
             activity.minimizePlayerContainerLayout()
