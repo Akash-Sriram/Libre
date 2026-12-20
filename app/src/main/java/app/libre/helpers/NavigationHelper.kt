@@ -127,6 +127,7 @@ object NavigationHelper {
             // Only clear after current if we are NOT keeping the queue
             // (keepQueue=true means PlaylistFragment already set the full queue)
             if (!playerData.keepQueue) PlayingQueue.clearAfterCurrent()
+            this.refreshFromQueue()
             if (!this.playNextVideoIfReady(playerData.videoId.toID())) {
                 // Controller is not yet connected or was released; start a fresh playback session
                 return@runOnAudioPlayerFragment false

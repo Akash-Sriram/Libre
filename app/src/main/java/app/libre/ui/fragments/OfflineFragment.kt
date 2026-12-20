@@ -323,6 +323,23 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         }
     }
 
+    private fun launchBackgroundMix(buildMix: () -> List<StreamItem>) {
+        if (shuffleJob?.isActive == true) return
+        shuffleJob = viewLifecycleOwner.lifecycleScope.launch {
+            val prepared = withContext(Dispatchers.Default) {
+                val mix = buildMix()
+                if (mix.isEmpty()) return@withContext null
+                val items = mix.map {
+                    val clean = it.url?.toID() ?: it.url
+                    it.copy(url = clean, source = it.source ?: "offline")
+                }
+                items.first() to items
+            } ?: return@launch
+            if (_binding == null) return@launch
+            launchPreparedQueue(prepared.first, prepared.second)
+        }
+    }
+
     private fun launchPreparedQueue(cleanedStart: StreamItem, queueItems: List<StreamItem>) {
         val cleanId = cleanedStart.url.orEmpty().toID()
         PlayingQueue.setStreams(queueItems, cleanedStart)
@@ -402,21 +419,24 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                             add(
                                 OfflineHomeRow.QuickMixes(
                                     onTrackMix = {
-                                        val mix = PlayingQueue.smartShuffleList(sections.allTracks)
-                                        if (mix.isNotEmpty()) playLocalQueue(mix.first(), mix)
+                                        launchBackgroundMix {
+                                            PlayingQueue.smartShuffleList(sections.allTracks)
+                                        }
                                     },
                                     onAlbumMix = {
-                                        val albums = OfflineLibraryHelper.buildGroups(
-                                            sections.allTracks,
-                                            OfflinePivot.ALBUMS,
-                                            null
-                                        )
-                                        val picked = albums.randomOrNull()?.tracks.orEmpty()
-                                        if (picked.isNotEmpty()) playLocalQueue(picked.first(), picked)
+                                        launchBackgroundMix {
+                                            val albums = OfflineLibraryHelper.buildGroups(
+                                                sections.allTracks,
+                                                OfflinePivot.ALBUMS,
+                                                null
+                                            )
+                                            albums.randomOrNull()?.tracks.orEmpty()
+                                        }
                                     },
                                     onDecadeMix = {
-                                        val mix = OfflineLibraryHelper.buildDecadeMix(sections.allTracks)
-                                        if (mix.isNotEmpty()) playLocalQueue(mix.first(), mix)
+                                        launchBackgroundMix {
+                                            OfflineLibraryHelper.buildDecadeMix(sections.allTracks)
+                                        }
                                     }
                                 )
                             )

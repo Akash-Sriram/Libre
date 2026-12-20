@@ -104,6 +104,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     private var autoSwitchChecked: Boolean = false
     private var playerController: MediaController? = null
     private var pendingVideoId: String? = null
+    private var lastLoadedArtworkUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,6 +202,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         }
 
         updateVideoModeButtonState()
+        updateStreamInfo(androidx.media3.common.MediaMetadata.EMPTY)
 
         val updateMiniBottomMargin = {
             val insets = viewModel.systemBarInsets.value
@@ -479,6 +481,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
      * Navigates to [videoId] on the active controller when connected.
      * Returns false if the controller is not yet bound so the caller can start a fresh session.
      */
+    fun refreshFromQueue() {
+        lastLoadedArtworkUri = null
+        updateStreamInfo(androidx.media3.common.MediaMetadata.EMPTY)
+    }
+
     fun playNextVideoIfReady(videoId: String): Boolean {
         val controller = playerController ?: return false
         if (!controller.isConnected) return false
@@ -693,13 +700,29 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         val currentQueueItem = PlayingQueue.getCurrent()
         val currentId = currentQueueItem?.url?.toID()
-        val localArtUri = if (currentId != null) app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(requireContext(), currentId)?.toUri() else null
+        val cachedLocalArtUri = if (currentId != null) {
+            app.libre.helpers.LocalAudioMatcher.getCachedEmbeddedArtUri(requireContext(), currentId)?.toUri()
+        } else {
+            null
+        }
         val isAlbumPlaylist = currentQueueItem?.albumName?.isNotBlank() == true && (currentQueueItem.albumId?.startsWith("OLAK") == true || currentQueueItem.albumId?.startsWith("MPRE") == true || currentQueueItem.albumId?.startsWith("jsa_album_") == true)
-        val preferredArtwork = localArtUri 
+        val preferredArtwork = cachedLocalArtUri
             ?: (if (isAlbumPlaylist) currentQueueItem.thumbnail?.takeIf { it.isNotBlank() }?.toUri() else null)
             ?: metadata.artworkUri
             ?: currentQueueItem?.thumbnail?.takeIf { it.isNotBlank() }?.toUri()
         preferredArtwork?.let { updateThumbnailAsync(it) }
+        if (cachedLocalArtUri == null && currentId != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val extracted = app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(requireContext(), currentId)?.toUri()
+                if (extracted != null && extracted != lastLoadedArtworkUri) {
+                    withContext(Dispatchers.Main) {
+                        if (_binding != null && PlayingQueue.getCurrent()?.url?.toID() == currentId) {
+                            updateThumbnailAsync(extracted)
+                        }
+                    }
+                }
+            }
+        }
 
         if (noAutoVideoSwitch || isOffline) {
             autoSwitchChecked = true  // no auto-switching in these modes — suppress STATE_READY retries
@@ -753,15 +776,23 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     }
 
     private fun updateThumbnailAsync(thumbnailUri: Uri) {
-        binding.progress.isVisible = true
-        binding.thumbnail.isGone = true
+        if (thumbnailUri == lastLoadedArtworkUri && binding.thumbnail.drawable != null) {
+            binding.progress.isGone = true
+            return
+        }
+        lastLoadedArtworkUri = thumbnailUri
+        if (binding.thumbnail.drawable == null) {
+            binding.progress.isVisible = true
+        }
         binding.thumbnail.setColorFilter(Color.TRANSPARENT)
 
         lifecycleScope.launch {
             val binding = _binding ?: return@launch
             val bitmap = ImageHelper.getImage(requireContext(), thumbnailUri)
-            binding.thumbnail.setImageBitmap(bitmap)
-            binding.miniPlayerThumbnail.setImageBitmap(bitmap)
+            if (bitmap != null) {
+                binding.thumbnail.setImageBitmap(bitmap)
+                binding.miniPlayerThumbnail.setImageBitmap(bitmap)
+            }
             binding.thumbnail.isVisible = true
             binding.progress.isGone = true
 

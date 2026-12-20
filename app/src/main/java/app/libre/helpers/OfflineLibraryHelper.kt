@@ -24,6 +24,8 @@ data class OfflineHomeSections(
  */
 object OfflineLibraryHelper {
 
+    private val YEAR_FOUR_DIGIT_REGEX = Regex("""\d{4}""")
+
     fun buildSearchHaystacks(tracks: List<StreamItem>): Map<String, String> {
         val map = HashMap<String, String>(tracks.size)
         for (item in tracks) {
@@ -322,8 +324,9 @@ object OfflineLibraryHelper {
         val byDecade = linkedMapOf<Int, MutableList<StreamItem>>()
         for (item in tracks) {
             val vid = item.url.orEmpty().toID()
-            val rawYear = LocalAudioMatcher.getTags(vid, item.title)?.year.orEmpty()
-            val year = Regex("""\d{4}""").find(rawYear)?.value?.toIntOrNull() ?: continue
+            val rawYear = item.uploadedDate?.takeIf { it.isNotBlank() }
+                ?: LocalAudioMatcher.tagCache[vid]?.year.orEmpty()
+            val year = YEAR_FOUR_DIGIT_REGEX.find(rawYear)?.value?.toIntOrNull() ?: continue
             val decade = (year / 10) * 10
             byDecade.getOrPut(decade) { mutableListOf() }.add(item)
         }

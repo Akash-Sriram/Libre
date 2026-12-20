@@ -79,16 +79,21 @@ object PlayingQueue {
      * @param skipExisting Whether to skip the [streamItem] if it's already part of the queue
      */
     fun add(vararg streamItem: StreamItem, skipExisting: Boolean = false) = synchronized(queue) {
+        if (streamItem.isEmpty()) return@synchronized
+        val existingIds = if (skipExisting) queue.mapNotNullTo(HashSet()) { it.url?.toID() } else null
+        val incomingIds = HashSet<String>(streamItem.size)
+        val toAdd = ArrayList<StreamItem>(streamItem.size)
         for (stream in streamItem) {
-            val targetId = stream.url?.toID()
             if (stream.title.isNullOrBlank()) continue
-            if (skipExisting && contains(stream)) continue
-
-            if (!targetId.isNullOrBlank()) {
-                queue.removeAll { it.url?.toID() == targetId }
-            }
-            queue.add(stream)
+            val targetId = stream.url?.toID()
+            if (skipExisting && targetId != null && targetId in existingIds!!) continue
+            if (!targetId.isNullOrBlank()) incomingIds.add(targetId)
+            toAdd.add(stream)
         }
+        if (!skipExisting && incomingIds.isNotEmpty()) {
+            queue.removeAll { it.url?.toID() in incomingIds }
+        }
+        queue.addAll(toAdd)
     }
 
     fun addAsNext(streamItem: StreamItem) {
