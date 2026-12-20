@@ -144,10 +144,7 @@ object ImportHelper {
                         val videoId = item.url!!.toID()
                         val isJioSaavn = app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId, false)
                         if (isJioSaavn) {
-                            val cleanId = videoId.removePrefix("jsa_song_")
-                            val parts = cleanId.split("_")
-                            val token = parts.getOrNull(1) ?: parts[0]
-                            "https://www.jiosaavn.com/song/track/$token"
+                            app.libre.helpers.JioSaavnHelper.buildShareUrl(videoId)
                         } else {
                             "$YOUTUBE_FRONTEND_URL/watch?v=$videoId"
                         }
@@ -170,10 +167,7 @@ object ImportHelper {
                         val videoId = it.url!!.toID()
                         val isJioSaavn = app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId, false)
                         if (isJioSaavn) {
-                            val cleanId = videoId.removePrefix("jsa_song_")
-                            val parts = cleanId.split("_")
-                            val token = parts.getOrNull(1) ?: parts[0]
-                            "https://www.jiosaavn.com/song/track/$token"
+                            app.libre.helpers.JioSaavnHelper.buildShareUrl(videoId)
                         } else {
                             "$YOUTUBE_FRONTEND_URL/watch?v=$videoId"
                         }

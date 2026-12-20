@@ -27,15 +27,7 @@ object ShareHelper {
 
         val isJioSaavn = JioSaavnHelper.isJioSaavn(effectiveId, false)
         if (isJioSaavn) {
-            val cleanId = effectiveId.removePrefix("jsa_song_").removePrefix("jsa_album_").removePrefix("jsa_playlist_").removePrefix("jsa:")
-            val parts = cleanId.split("_")
-            val token = parts.getOrNull(1) ?: parts[0]
-            return when {
-                effectiveId.startsWith("jsa_album_") -> "https://www.jiosaavn.com/album/album/$token"
-                effectiveId.startsWith("jsa_playlist_") -> "https://www.jiosaavn.com/featured/playlist/$token"
-                shareObjectType == ShareObjectType.CHANNEL -> "https://www.jiosaavn.com/artist/artist/$token"
-                else -> "https://www.jiosaavn.com/song/track/$token"
-            }
+            return JioSaavnHelper.buildShareUrl(effectiveId, shareObjectType)
         }
 
         val cleanYtId = effectiveId.toID()

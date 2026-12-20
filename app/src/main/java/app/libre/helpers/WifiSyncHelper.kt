@@ -141,10 +141,7 @@ object WifiSyncHelper {
             val videos = playlistVideos.map { item ->
                 val isJioSaavn = JioSaavnHelper.isJioSaavn(item.videoId, false)
                 if (isJioSaavn) {
-                    val cleanId = item.videoId.removePrefix("jsa_song_")
-                    val parts = cleanId.split("_")
-                    val token = parts.getOrNull(1) ?: parts[0]
-                    "https://www.jiosaavn.com/song/track/$token"
+                    JioSaavnHelper.buildShareUrl(item.videoId)
                 } else {
                     "${ShareHelper.YOUTUBE_FRONTEND_URL}/watch?v=${item.videoId}"
                 }

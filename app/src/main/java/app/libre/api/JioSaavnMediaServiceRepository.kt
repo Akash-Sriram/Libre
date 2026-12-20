@@ -22,6 +22,7 @@ fun JioSaavnOfficialSong.toStreamItem(): StreamItem {
     val finalAlbumId = moreInfo?.albumId ?: albumId ?: albumid ?: "unknown"
     val albumTitle = moreInfo?.album ?: album ?: "Single"
     val token = perma_url?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() }
+    app.libre.helpers.JioSaavnHelper.cachePermaUrl(id, perma_url)
     val finalId = if (token != null) "${id}_$token" else id
     return StreamItem(
         url = "jsa_song_$finalId",
@@ -52,6 +53,7 @@ fun JioSaavnOfficialSong.toContentItem(): ContentItem {
     val finalAlbumId = moreInfo?.albumId ?: albumId ?: albumid ?: "unknown"
     val albumTitle = moreInfo?.album ?: album ?: "Single"
     val token = perma_url?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() }
+    app.libre.helpers.JioSaavnHelper.cachePermaUrl(id, perma_url)
     val finalId = if (token != null) "${id}_$token" else id
     return ContentItem(
         url = "jsa_song_$finalId",
@@ -79,6 +81,7 @@ fun JioSaavnOfficialAlbumItem.toContentItem(): ContentItem {
     val albumName = title ?: name ?: "Unknown Album"
     val artistName = artist ?: primaryArtists ?: music ?: "Unknown Artist"
     val token = perma_url?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() }
+    app.libre.helpers.JioSaavnHelper.cachePermaUrl(id, perma_url)
     val finalId = if (token != null) "${id}_$token" else id
     return ContentItem(
         url = "jsa_album_$finalId",
@@ -104,6 +107,7 @@ fun JioSaavnOfficialPlaylistItem.toContentItem(): ContentItem {
         .replace("-50x50.", "-500x500.")
     val playlistName = title ?: name ?: "Unknown Playlist"
     val token = perma_url?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() }
+    app.libre.helpers.JioSaavnHelper.cachePermaUrl(id, perma_url)
     val finalId = if (token != null) "${id}_$token" else id
     return ContentItem(
         url = "jsa_playlist_$finalId",
@@ -129,6 +133,7 @@ fun JioSaavnOfficialArtistItem.toContentItem(): ContentItem {
         .replace("-50x50.", "-500x500.")
     val artistName = name ?: title ?: "Unknown Artist"
     val token = perma_url?.split("/")?.lastOrNull()?.takeIf { it.isNotBlank() }
+    app.libre.helpers.JioSaavnHelper.cachePermaUrl(id, perma_url)
     val finalId = if (token != null) "${id}_$token" else id
     return ContentItem(
         url = "/channel/$finalId",
