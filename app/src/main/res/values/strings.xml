@@ -718,6 +718,7 @@
     <string name="removed_from_favorites">Removed from Favorites</string>
     <string name="offline_tab_library">Library</string>
     <string name="offline_section_rediscover">Rediscover</string>
+    <string name="offline_section_recently_added">Recently added</string>
     <string name="offline_mix_track">Track mix</string>
     <string name="offline_mix_album">Album mix</string>
     <string name="offline_mix_decade">Decade mix</string>

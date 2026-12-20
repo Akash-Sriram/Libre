@@ -480,6 +480,19 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                             )
                             add(OfflineHomeRow.HorizontalShelf("most_played", sections.mostPlayed, sections.mostPlayed, isGridTrackRows = true))
                         }
+
+                        if (sections.recentlyAdded.isNotEmpty()) {
+                            add(
+                                OfflineHomeRow.Header(
+                                    id = "recently_added",
+                                    title = getString(R.string.offline_section_recently_added),
+                                    trailingLabel = getString(R.string.play_all)
+                                ) {
+                                    playLocalQueue(sections.recentlyAdded.first(), sections.recentlyAdded)
+                                }
+                            )
+                            add(OfflineHomeRow.HorizontalShelf("recently_added", sections.recentlyAdded, sections.recentlyAdded, isGridTrackRows = true))
+                        }
                     }
                 }
                 val currentBinding = _binding ?: return@launch

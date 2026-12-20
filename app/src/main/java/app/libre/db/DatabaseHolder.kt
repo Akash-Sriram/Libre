@@ -227,6 +227,15 @@ object DatabaseHolder {
         }
     }
 
+    private val MIGRATION_36_37 = object : Migration(36, 37) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `localAudioMetadataCache` ADD COLUMN `addedAtMs` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                "UPDATE `localAudioMetadataCache` SET `addedAtMs` = CASE WHEN `lastModifiedMs` > 0 THEN `lastModifiedMs` ELSE `cachedAtMs` END"
+            )
+        }
+    }
+
     val Database by lazy {
         migrateDatabaseFileIfNeeded(LibreApp.instance)
         Room.databaseBuilder(LibreApp.instance, AppDatabase::class.java, DATABASE_NAME)
@@ -250,7 +259,8 @@ object DatabaseHolder {
                 MIGRATION_32_33,
                 MIGRATION_33_34,
                 MIGRATION_34_35,
-                MIGRATION_35_36
+                MIGRATION_35_36,
+                MIGRATION_36_37
             )
             .fallbackToDestructiveMigration(false)
             .build()

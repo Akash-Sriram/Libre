@@ -15,7 +15,8 @@ data class OfflineHomeSections(
     val recent: List<StreamItem>,
     val mostPlayed: List<StreamItem>,
     val allTracks: List<StreamItem>,
-    val favorites: List<StreamItem> = emptyList()
+    val favorites: List<StreamItem> = emptyList(),
+    val recentlyAdded: List<StreamItem> = emptyList()
 )
 
 /**
@@ -249,19 +250,11 @@ object OfflineLibraryHelper {
             }
         }
 
-        if (recent.size < maxQuickItems) {
-            val addedSorted = tracks.sortedByDescending { item ->
-                val vid = item.url.orEmpty().toID()
-                modifiedTimestamps[vid] ?: 0L
-            }
-            for (item in addedSorted) {
-                val vid = item.url.orEmpty().toID()
-                if (seenRecentIds.add(vid)) {
-                    recent.add(item)
-                    if (recent.size >= maxQuickItems) break
-                }
-            }
-        }
+        val recentlyAdded = tracks
+            .filter { (modifiedTimestamps[it.url.orEmpty().toID()] ?: 0L) > 0L }
+            .sortedByDescending { modifiedTimestamps[it.url.orEmpty().toID()] ?: 0L }
+            .distinctBy { it.url.orEmpty().toID() }
+            .take(maxQuickItems)
 
         val mostPlayed = tracks
             .mapNotNull { item ->
@@ -286,7 +279,8 @@ object OfflineLibraryHelper {
             recent = recent,
             mostPlayed = mostPlayed,
             allTracks = tracks,
-            favorites = favorites
+            favorites = favorites,
+            recentlyAdded = recentlyAdded
         )
     }
 
