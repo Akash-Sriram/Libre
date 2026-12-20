@@ -1452,7 +1452,7 @@ object LocalAudioMatcher {
             emptyList()
         }
         for (entry in dbEntries) {
-            map[entry.videoId] = maxOf(entry.lastModifiedMs, entry.cachedAtMs)
+            map[entry.videoId] = entry.addedAtMs.takeIf { it > 0L } ?: maxOf(entry.lastModifiedMs, entry.cachedAtMs)
         }
         for ((vid, path) in localAudioMap) {
             if (vid !in map) {
@@ -1488,7 +1488,7 @@ object LocalAudioMatcher {
             }
             val album = entry.album.takeIf { it.isNotBlank() } ?: tags?.album
             val durationSec = if (entry.duration > 0) entry.duration else tags?.durationSeconds?.takeIf { it > 0 }
-            val modTime = maxOf(entry.lastModifiedMs, entry.cachedAtMs)
+            val modTime = entry.addedAtMs.takeIf { it > 0L } ?: maxOf(entry.lastModifiedMs, entry.cachedAtMs)
             itemsWithTime.add(
                 StreamItem(
                     url = entry.videoId,

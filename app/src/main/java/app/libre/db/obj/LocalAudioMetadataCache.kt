@@ -30,6 +30,8 @@ data class LocalAudioMetadataCache(
     @ColumnInfo(defaultValue = "0")
     val lastModifiedMs: Long = 0L,
     @ColumnInfo(defaultValue = "''")
-    val album: String = ""
+    val album: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val addedAtMs: Long = 0L
 )
 

@@ -14,6 +14,26 @@ object YtMusicApi {
     private const val API_URL = "https://music.youtube.com/youtubei/v1/next"
     private const val TAG = "YtMusicApi"
 
+    private val TITLE_NOISE_BRACKETS_REGEX = Regex(
+        """(?i)[\(\[\{]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric|hd|4k|remastered|track)?|lyric(?:s)?\s*video|full\s*(?:video|audio|song|track)|video\s*song|4k\s*uhd|remastered|hd|hq|audio|from\s+["'].*?["']|with\s+lyrics)\s*[\)\]\}]"""
+    )
+    private val TITLE_NOISE_WORDS_REGEX = Regex("""(?i)\b(video song|official video|full video|lyric video|audio song|video)\b""")
+    private val NON_ALNUM_SPACE_REGEX = Regex("""[^a-zA-Z0-9\s]""")
+    private val MULTI_WHITESPACE_REGEX = Regex("""\s+""")
+    private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE)
+
+    private fun buildCleanSearchQuery(title: String, artist: String?): Triple<String, String, String> {
+        val cleanTitle = title
+            .replace(TITLE_NOISE_BRACKETS_REGEX, " ")
+            .replace(TITLE_NOISE_WORDS_REGEX, " ")
+            .replace(NON_ALNUM_SPACE_REGEX, " ")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
+            .trim()
+        val cleanArtist = artist?.replace(TOPIC_SUFFIX_REGEX, "")?.trim().orEmpty()
+        val query = if (cleanArtist.isNotBlank()) "$cleanTitle $cleanArtist" else cleanTitle
+        return Triple(cleanTitle, cleanArtist, query)
+    }
+
     suspend fun fetchAlbumName(videoId: String): String? = withContext(Dispatchers.IO) {
         try {
             val payload = JSONObject().apply {
@@ -1036,15 +1056,7 @@ object YtMusicApi {
         }
 
         try {
-            var cleanTitle = title
-                .replace(Regex("""(?i)[\(\[\{]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric|hd|4k|remastered|track)?|lyric(?:s)?\s*video|full\s*(?:video|audio|song|track)|video\s*song|4k\s*uhd|remastered|hd|hq|audio|from\s+["'].*?["']|with\s+lyrics)\s*[\)\]\}]"""), " ")
-                .replace(Regex("""(?i)\b(video song|official video|full video|lyric video|audio song|video)\b"""), " ")
-                .replace(Regex("""[^a-zA-Z0-9\s]"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-
-            val cleanArtist = artist?.replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "")?.trim().orEmpty()
-            val query = if (cleanArtist.isNotBlank()) "$cleanTitle $cleanArtist" else cleanTitle
+            val (cleanTitle, cleanArtist, query) = buildCleanSearchQuery(title, artist)
 
             // 2. Search Albums first to locate official full album track (e.g. TCU49lzQa8Y) with White Album Cover
             val albumPayload = JSONObject().apply {
@@ -1315,15 +1327,7 @@ object YtMusicApi {
         officialVideoCache[cacheKey]?.let { return@withContext it }
 
         try {
-            var cleanTitle = title
-                .replace(Regex("""(?i)[\(\[\{]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric|hd|4k|remastered|track)?|lyric(?:s)?\s*video|full\s*(?:video|audio|song|track)|video\s*song|4k\s*uhd|remastered|hd|hq|audio|from\s+["'].*?["']|with\s+lyrics)\s*[\)\]\}]"""), " ")
-                .replace(Regex("""(?i)\b(video song|official video|full video|lyric video|audio song|video)\b"""), " ")
-                .replace(Regex("""[^a-zA-Z0-9\s]"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-
-            val cleanArtist = artist?.replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "")?.trim().orEmpty()
-            val query = if (cleanArtist.isNotBlank()) "$cleanTitle $cleanArtist" else cleanTitle
+            val (cleanTitle, cleanArtist, query) = buildCleanSearchQuery(title, artist)
 
             val payload = JSONObject().apply {
                 put("context", JSONObject().apply {

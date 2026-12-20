@@ -14,6 +14,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.ResponseBody
 
+private val BITRATE_SUFFIX_REGEX = Regex("_[0-9]+\\.(mp4|mp3)")
+
 fun JioSaavnOfficialSong.toStreamItem(): StreamItem {
     val rawThumbnail = image ?: ""
     val thumbnail = rawThumbnail.replace("-150x150.", "-500x500.")
@@ -176,9 +178,9 @@ fun JioSaavnOfficialSong.toStreams(): Streams {
     val decryptedUrl = decryptJioSaavnUrl(encryptedUrl)
     
     // Generate different qualities from the template URL
-    val stream320 = decryptedUrl.replace(Regex("_[0-9]+\\.(mp4|mp3)"), "_320.mp4")
-    val stream160 = decryptedUrl.replace(Regex("_[0-9]+\\.(mp4|mp3)"), "_160.mp4")
-    val stream96 = decryptedUrl.replace(Regex("_[0-9]+\\.(mp4|mp3)"), "_96.mp4")
+    val stream320 = BITRATE_SUFFIX_REGEX.replace(decryptedUrl, "_320.mp4")
+    val stream160 = BITRATE_SUFFIX_REGEX.replace(decryptedUrl, "_160.mp4")
+    val stream96 = BITRATE_SUFFIX_REGEX.replace(decryptedUrl, "_96.mp4")
     
     val audioStreams = listOf(
         MediaStream(url = stream320, format = "M4A", quality = "320kbps", mimeType = "audio/mp4", bitrate = 320000, codec = "mp4a.40.2"),

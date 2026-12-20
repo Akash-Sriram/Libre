@@ -24,7 +24,7 @@ import app.libre.db.obj.SearchHistoryItem
         LocalAudioMetadataCache::class,
         LocalPlayStats::class
     ],
-    version = 36,
+    version = 37,
     exportSchema = false
 )
 @TypeConverters(Converters::class)

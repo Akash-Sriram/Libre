@@ -165,8 +165,10 @@ class OfflineLibraryHelperTest {
             maxQuickItems = 3
         )
 
-        // Recent: played first (t2@900, t1@500), then newest added fallback (t3@800)
-        assertEquals(listOf("/m/2.mp3", "/m/1.mp3", "/m/3.mp3"), sections.recent.map { it.url })
+        // Recent: strictly played tracks newest-first (t2@900, t1@500)
+        assertEquals(listOf("/m/2.mp3", "/m/1.mp3"), sections.recent.map { it.url })
+        // Recently Added: strictly sorted by addedAtMs descending (t3@800, t4@400, t2@200)
+        assertEquals(listOf("/m/3.mp3", "/m/4.mp3", "/m/2.mp3"), sections.recentlyAdded.map { it.url })
         // Most Played: strictly highest playCount first (t1:10, t2:3), unplayed excluded
         assertEquals(listOf("/m/1.mp3", "/m/2.mp3"), sections.mostPlayed.map { it.url })
         assertEquals(4, sections.allTracks.size)

@@ -25,7 +25,7 @@ interface LocalAudioMetadataCacheDao {
     suspend fun getAllLocalPaths(): List<VideoIdPath>
 
     /** Upserts just the videoId + localFilePath, leaving existing metadata untouched. */
-    @Query("INSERT OR REPLACE INTO localAudioMetadataCache (videoId, localFilePath, title, uploader, thumbnailUrl, duration, cachedAtMs, fileSize, lastModifiedMs, album) " +
+    @Query("INSERT OR REPLACE INTO localAudioMetadataCache (videoId, localFilePath, title, uploader, thumbnailUrl, duration, cachedAtMs, fileSize, lastModifiedMs, album, addedAtMs) " +
            "VALUES (:videoId, :localFilePath, " +
            "COALESCE((SELECT title FROM localAudioMetadataCache WHERE videoId = :videoId), ''), " +
            "COALESCE((SELECT uploader FROM localAudioMetadataCache WHERE videoId = :videoId), ''), " +
@@ -34,14 +34,16 @@ interface LocalAudioMetadataCacheDao {
            "COALESCE((SELECT cachedAtMs FROM localAudioMetadataCache WHERE videoId = :videoId), strftime('%s','now')*1000), " +
            "COALESCE((SELECT fileSize FROM localAudioMetadataCache WHERE videoId = :videoId), 0), " +
            "COALESCE((SELECT lastModifiedMs FROM localAudioMetadataCache WHERE videoId = :videoId), 0), " +
-           "COALESCE((SELECT album FROM localAudioMetadataCache WHERE videoId = :videoId), ''))")
+           "COALESCE((SELECT album FROM localAudioMetadataCache WHERE videoId = :videoId), ''), " +
+           "COALESCE((SELECT addedAtMs FROM localAudioMetadataCache WHERE videoId = :videoId), 0))")
     suspend fun upsertPath(videoId: String, localFilePath: String)
 
     @Query(
         "UPDATE localAudioMetadataCache SET title = :title, uploader = :uploader, album = :album, " +
             "duration = CASE WHEN :duration > 0 THEN :duration ELSE duration END, " +
             "thumbnailUrl = CASE WHEN :thumbnailUrl != '' THEN :thumbnailUrl ELSE thumbnailUrl END, " +
-            "fileSize = :fileSize, lastModifiedMs = :lastModifiedMs, cachedAtMs = :cachedAtMs " +
+            "fileSize = :fileSize, lastModifiedMs = :lastModifiedMs, cachedAtMs = :cachedAtMs, " +
+            "addedAtMs = CASE WHEN addedAtMs > 0 THEN addedAtMs ELSE :lastModifiedMs END " +
             "WHERE videoId = :videoId"
     )
     suspend fun updateIncrementalMetadata(
