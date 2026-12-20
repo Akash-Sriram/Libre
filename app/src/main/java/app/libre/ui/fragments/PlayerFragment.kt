@@ -407,21 +407,25 @@ class PlayerFragment : BasePlayerFragment(R.layout.fragment_player), CustomPlaye
             playerControlsBinding.exoProgress.setChapters(it.orEmpty())
         }
 
-        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) { insets ->
-            if (insets != null) {
-                try {
-                    val endConstraintSet = binding.playerMotionLayout.getConstraintSet(R.id.end)
-                    endConstraintSet?.setMargin(
-                        R.id.main_container,
-                        androidx.constraintlayout.widget.ConstraintSet.BOTTOM,
-                        10f.dpToPx() + insets.bottom
-                    )
-                    binding.playerMotionLayout.updateState(R.id.end, endConstraintSet)
-                } catch (e: Exception) {
-                    android.util.Log.e("PlayerFragment", "Error updating mini player margin", e)
-                }
+        val updateVideoMiniMargin = {
+            val bottomOffset = maxOf(
+                commonPlayerViewModel.systemBarInsets.value?.bottom ?: 0,
+                commonPlayerViewModel.bottomNavOffsetPx.value ?: 0
+            )
+            try {
+                val endConstraintSet = binding.playerMotionLayout.getConstraintSet(R.id.end)
+                endConstraintSet?.setMargin(
+                    R.id.main_container,
+                    androidx.constraintlayout.widget.ConstraintSet.BOTTOM,
+                    10f.dpToPx() + bottomOffset
+                )
+                binding.playerMotionLayout.updateState(R.id.end, endConstraintSet)
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerFragment", "Error updating mini player margin", e)
             }
         }
+        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) { updateVideoMiniMargin() }
+        commonPlayerViewModel.bottomNavOffsetPx.observe(viewLifecycleOwner) { updateVideoMiniMargin() }
 
         attachToPlayerService(playerData, createNewSession)
 
@@ -442,11 +446,7 @@ class PlayerFragment : BasePlayerFragment(R.layout.fragment_player), CustomPlaye
             if (startNewSession) args else Bundle.EMPTY,
         ) {
             if (_binding == null) {
-                playerController.sendCustomCommand(
-                    AbstractPlayerService.stopServiceCommand,
-                    Bundle.EMPTY
-                )
-                playerController.release()
+                it.release()
                 return@startMediaService
             }
 
@@ -715,6 +715,11 @@ class PlayerFragment : BasePlayerFragment(R.layout.fragment_player), CustomPlaye
     }
 
     fun switchToAudioMode() {
+        if (!::playerController.isInitialized) {
+            killPlayerFragment(stopPlayer = false)
+            NavigationHelper.openAudioPlayerFragment(requireContext(), offlinePlayer = isOffline, noAutoVideoSwitch = true)
+            return
+        }
         playerController.sendCustomCommand(
             AbstractPlayerService.runPlayerActionCommand,
             Bundle().apply {
@@ -923,12 +928,14 @@ class PlayerFragment : BasePlayerFragment(R.layout.fragment_player), CustomPlaye
     /**
      * Manually kill the player fragment - call instead of using onDestroy directly
      */
-    private fun killPlayerFragment(stopPlayer: Boolean = true) {
+    fun killPlayerFragment(stopPlayer: Boolean = true) {
         binding.playerMotionLayout.transitionToEnd()
 
         commonPlayerViewModel.isMiniPlayerVisible.value = false
 
         if (stopPlayer) {
+            context?.let { app.libre.helpers.QueuePersistenceHelper.clearState(it) }
+            PlayingQueue.clear()
             if (::playerController.isInitialized && playerController.isConnected) {
                 playerController.removeListener(playerListener)
                 playerController.pause()
@@ -1000,12 +1007,35 @@ class PlayerFragment : BasePlayerFragment(R.layout.fragment_player), CustomPlaye
      * video, i.e. either both are online or both are offline.
      */
     fun playNextVideo(nextId: String) {
+        if (!::playerController.isInitialized) return
         playerController.sendCustomCommand(
             AbstractPlayerService.runPlayerActionCommand,
             Bundle().apply {
                 putString(PlayerCommand.PLAY_VIDEO_BY_ID.name, nextId)
             }
         )
+    }
+
+    /**
+     * Sends [PLAY_VIDEO_BY_ID] only if the MediaController is initialized and connected.
+     */
+    fun playNextVideoIfReady(nextId: String): Boolean {
+        if (!::playerController.isInitialized || !playerController.isConnected) return false
+        playNextVideo(nextId)
+        return true
+    }
+
+    /**
+     * Expands the video player and host container from the minimized mini-player state.
+     */
+    fun expandFromMini() {
+        val b = _binding ?: return
+        b.playerMotionLayout.setTransition(R.id.start, R.id.end)
+        b.playerMotionLayout.transitionToStart()
+        baseActivity.setPlayerContainerProgress(0f)
+        baseActivity.maximizePlayerContainerLayout()
+        commonPlayerViewModel.updateExpansionState(app.libre.ui.models.PlayerExpansionState.Expanded)
+        updateBackCallbackPriority()
     }
 
     private fun toggleVideoInfoVisibility(show: Boolean) {

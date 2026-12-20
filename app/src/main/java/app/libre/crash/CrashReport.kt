@@ -30,7 +30,7 @@ data class CrashReport(
 ) {
     fun toFormattedMarkdown(): String {
         return buildString {
-            appendLine("### ⚠️ Crash Report (${if (isFatal) "Fatal" else "Non-Fatal"})")
+            appendLine("### Crash Report (${if (isFatal) "Fatal" else "Non-Fatal"})")
             appendLine("- **Timestamp**: $formattedDate")
             appendLine("- **App Version**: $appVersionName ($appVersionCode) [Debug: $isDebug]")
             appendLine("- **Device**: $manufacturer $model (Android $androidVersion, API $sdkInt)")

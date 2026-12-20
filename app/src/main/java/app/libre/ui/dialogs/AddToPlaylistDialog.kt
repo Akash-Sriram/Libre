@@ -166,12 +166,18 @@ class AddToPlaylistDialog : ExpandedBottomSheet(R.layout.sheet_add_to_playlist) 
                         "Added to playlist $playlistName"
                     }
                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    val fm = parentFragmentManager
                     dismiss()
 
                     CoroutineScope(Dispatchers.IO).launch {
                         try {
                             PlaylistsHelper.addToPlaylist(playlist.id.toString(), *targetStreams.toTypedArray())
                             LocalPlaylistsCache.reload()
+                            withContext(Dispatchers.Main) {
+                                runCatching {
+                                    fm.setFragmentResult(ADD_TO_PLAYLIST_DIALOG_DISMISSED_KEY, Bundle.EMPTY)
+                                }
+                            }
                         } catch (e: Exception) {
                             android.util.Log.e("AddToPlaylistDialog", "Error adding to playlist", e)
                         }

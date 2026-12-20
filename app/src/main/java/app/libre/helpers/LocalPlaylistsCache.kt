@@ -26,6 +26,12 @@ object LocalPlaylistsCache {
     @Volatile var isLoaded = false
         private set
 
+    @androidx.annotation.VisibleForTesting
+    internal fun setCacheForTesting(items: List<CachedPlaylistData>) {
+        cachedList = items
+        isLoaded = true
+    }
+
     fun initialize() {
         CoroutineScope(Dispatchers.IO).launch {
             reloadInternal()
@@ -89,43 +95,29 @@ object LocalPlaylistsCache {
     }
 
     /**
-     * Instantly checks if a song is in any local playlist using cross-source matching in 0.001ms.
+     * Checks if a song is already in any local playlist by exact videoId/URL match
+     * (never cross-matches YouTube vs JioSaavn solely by title/album).
      */
     fun isSongInAnyPlaylist(streamItem: StreamItem): Boolean {
         val list = cachedList
         if (list.isEmpty()) return false
         val targetVideoId = streamItem.url?.toID().orEmpty()
+        if (targetVideoId.isEmpty()) return false
 
-        // 1. Exact Video ID / URL match is ultimate truth (O(1) instant)
-        if (targetVideoId.isNotEmpty()) {
-            if (list.any { it.rawVideoIds.contains(targetVideoId) }) return true
-        }
-
-        // 2. Strict Metadata Matching using O(1) title indexing
-        val canonical = DuplicateAudioMatcher.resolveCanonicalTrackSync(streamItem)
-        if (canonical.cleanTitle.isEmpty()) return false
-
-        return list.any { cached ->
-            cached.titleMap[canonical.cleanTitle]?.any { DuplicateAudioMatcher.isDuplicate(canonical, it) } == true
-        }
+        return list.any { it.rawVideoIds.contains(targetVideoId) }
     }
 
     /**
-     * Instantly returns display items with pre-calculated duplicate status in 0.01ms from RAM.
+     * Instantly returns display items with exact videoId duplicate status from RAM.
      */
     fun getDisplayItemsSync(targetStreams: List<StreamItem>): List<PlaylistDisplayItem> {
         val list = cachedList
         if (list.isEmpty() || targetStreams.isEmpty()) return emptyList()
 
-        val targetCanonicals = targetStreams.map {
-            DuplicateAudioMatcher.resolveCanonicalTrackSync(it)
-        }
+        val targetIds = targetStreams.mapNotNull { it.url?.toID()?.takeIf(String::isNotEmpty) }
 
         return list.map { cached ->
-            val isDuplicate = targetCanonicals.any { target ->
-                (target.videoId.isNotEmpty() && cached.rawVideoIds.contains(target.videoId)) ||
-                    (target.cleanTitle.isNotEmpty() && cached.titleMap[target.cleanTitle]?.any { DuplicateAudioMatcher.isDuplicate(target, it) } == true)
-            }
+            val isDuplicate = targetIds.any { cached.rawVideoIds.contains(it) }
             PlaylistDisplayItem(
                 playlist = cached.playlist,
                 songCount = cached.songCount,

@@ -24,20 +24,7 @@ object PlaylistsHelper {
         get() = LocalPlaylistsRepository()
 
     suspend fun getPlaylists(): List<Playlists> = withContext(Dispatchers.IO) {
-        val userPlaylists = playlistsRepository.getPlaylists()
-        val count = app.libre.helpers.LocalAudioMatcher.indexedTrackCount
-        if (count > 0) {
-            val offlineEntry = Playlists(
-                id = OFFLINE_PLAYLIST_ID,
-                name = "Offline Songs",
-                shortDescription = "$count tracks",
-                thumbnail = "",
-                videos = count.toLong()
-            )
-            listOf(offlineEntry) + userPlaylists
-        } else {
-            userPlaylists
-        }
+        playlistsRepository.getPlaylists()
     }
 
     suspend fun getPlaylist(playlistId: String): Playlist {

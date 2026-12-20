@@ -63,6 +63,20 @@ class ShareDialog : DialogFragment() {
 
             binding.shareHostGroup.setOnCheckedChangeListener { _, _ ->
                 binding.linkPreview.text = generateLinkText(binding)
+
+        if (app.libre.helpers.JioSaavnHelper.isJioSaavn(id, false)) {
+            val effectiveId = if (id.startsWith("/")) {
+                app.libre.helpers.LocalAudioMatcher.getVideoId(id) ?: id
+            } else {
+                id
+            }
+            lifecycleScope.launch {
+                val resolved = app.libre.helpers.JioSaavnHelper.resolveShareUrl(effectiveId, shareObjectType)
+                if (shareBinding === binding) {
+                    binding.linkPreview.text = resolved
+                }
+            }
+        }
             }
         } else {
             binding.shareHostGroup.isVisible = false
@@ -78,9 +92,37 @@ class ShareDialog : DialogFragment() {
                 binding.timeStampInputLayout.isVisible = isChecked
                 PreferenceHelper.putBoolean("share_with_time_code", isChecked)
                 binding.linkPreview.text = generateLinkText(binding)
+
+        if (app.libre.helpers.JioSaavnHelper.isJioSaavn(id, false)) {
+            val effectiveId = if (id.startsWith("/")) {
+                app.libre.helpers.LocalAudioMatcher.getVideoId(id) ?: id
+            } else {
+                id
+            }
+            lifecycleScope.launch {
+                val resolved = app.libre.helpers.JioSaavnHelper.resolveShareUrl(effectiveId, shareObjectType)
+                if (shareBinding === binding) {
+                    binding.linkPreview.text = resolved
+                }
+            }
+        }
             }
             binding.timeStamp.addTextChangedListener {
                 binding.linkPreview.text = generateLinkText(binding)
+
+        if (app.libre.helpers.JioSaavnHelper.isJioSaavn(id, false)) {
+            val effectiveId = if (id.startsWith("/")) {
+                app.libre.helpers.LocalAudioMatcher.getVideoId(id) ?: id
+            } else {
+                id
+            }
+            lifecycleScope.launch {
+                val resolved = app.libre.helpers.JioSaavnHelper.resolveShareUrl(effectiveId, shareObjectType)
+                if (shareBinding === binding) {
+                    binding.linkPreview.text = resolved
+                }
+            }
+        }
             }
             val timeStamp = shareData.currentPosition ?: 0L
             binding.timeStamp.setText((timeStamp).toString())
@@ -94,6 +136,20 @@ class ShareDialog : DialogFragment() {
         }
 
         binding.linkPreview.text = generateLinkText(binding)
+
+        if (app.libre.helpers.JioSaavnHelper.isJioSaavn(id, false)) {
+            val effectiveId = if (id.startsWith("/")) {
+                app.libre.helpers.LocalAudioMatcher.getVideoId(id) ?: id
+            } else {
+                id
+            }
+            lifecycleScope.launch {
+                val resolved = app.libre.helpers.JioSaavnHelper.resolveShareUrl(effectiveId, shareObjectType)
+                if (shareBinding === binding) {
+                    binding.linkPreview.text = resolved
+                }
+            }
+        }
 
         return MaterialAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.share))
@@ -119,21 +175,9 @@ class ShareDialog : DialogFragment() {
             id
         }
 
-        val cleanId = effectiveId.removePrefix("jsa_song_").removePrefix("jsa_album_").removePrefix("jsa_playlist_").removePrefix("jsa:")
         val isJioSaavn = app.libre.helpers.JioSaavnHelper.isJioSaavn(effectiveId, false)
-        
         if (isJioSaavn) {
-            val parts = cleanId.split("_")
-            val token = parts.getOrNull(1) ?: parts[0]
-            if (effectiveId.startsWith("jsa_album_")) {
-                return "https://www.jiosaavn.com/album/album/$token"
-            } else if (effectiveId.startsWith("jsa_playlist_")) {
-                return "https://www.jiosaavn.com/featured/playlist/$token"
-            } else if (shareObjectType == ShareObjectType.CHANNEL) {
-                return "https://www.jiosaavn.com/artist/artist/$token"
-            } else {
-                return "https://www.jiosaavn.com/song/track/$token"
-            }
+            return app.libre.helpers.JioSaavnHelper.buildShareUrl(effectiveId, shareObjectType)
         }
 
         val cleanYtId = effectiveId.toID()

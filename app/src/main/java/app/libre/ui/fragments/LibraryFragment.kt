@@ -1,15 +1,12 @@
 package app.libre.ui.fragments
 
 import android.os.Bundle
-import android.util.Log
 import android.view.View
-import android.view.ViewGroup.MarginLayoutParams
 import android.widget.Toast
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
-import androidx.core.view.updateLayoutParams
-import androidx.core.view.updatePadding
 import androidx.fragment.app.activityViewModels
+import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -20,66 +17,73 @@ import app.libre.R
 import app.libre.api.PlaylistsHelper
 import app.libre.api.obj.Playlists
 import app.libre.constants.IntentData
-import app.libre.constants.PreferenceKeys
 import app.libre.databinding.FragmentLibraryBinding
-import app.libre.db.DatabaseHolder
-import app.libre.enums.PlaylistType
-import app.libre.extensions.TAG
 import app.libre.extensions.addSpringTouchFeedback
-import app.libre.extensions.ceilHalf
 import app.libre.extensions.dpToPx
-import app.libre.extensions.toID
-import app.libre.ui.extensions.animatePaddingBottom
-import app.libre.helpers.LocalAudioMatcher
-import app.libre.helpers.NavigationHelper
 import app.libre.helpers.PreferenceHelper
-import app.libre.parcelable.PlayerData
-import app.libre.util.PlayingQueue
 import app.libre.ui.adapters.PlaylistBookmarkAdapter
 import app.libre.ui.adapters.PlaylistsAdapter
 import app.libre.ui.base.DynamicLayoutManagerFragment
 import app.libre.ui.dialogs.CreatePlaylistDialog
 import app.libre.ui.dialogs.CreatePlaylistDialog.Companion.CREATE_PLAYLIST_DIALOG_REQUEST_KEY
+import app.libre.ui.extensions.animatePaddingBottom
 import app.libre.ui.models.CommonPlayerViewModel
-import app.libre.ui.activities.MainActivity
+import app.libre.ui.models.LibraryViewModel
 import app.libre.ui.sheets.BaseBottomSheet
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
 import app.libre.ui.sheets.PlaylistOptionsBottomSheet
+import kotlinx.coroutines.launch
 
 class LibraryFragment : DynamicLayoutManagerFragment(R.layout.fragment_library) {
     private var _binding: FragmentLibraryBinding? = null
     private val binding get() = _binding!!
 
     private val commonPlayerViewModel: CommonPlayerViewModel by activityViewModels()
+    private val libraryViewModel: LibraryViewModel by viewModels()
 
     private val playlistsAdapter = PlaylistsAdapter(PlaylistsHelper.getPrivatePlaylistType())
     private val playlistBookmarkAdapter = PlaylistBookmarkAdapter()
 
     override fun setLayoutManagers(gridItems: Int) {
-        val spanCount = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 5 else 3
-        _binding?.bookmarksRecView?.layoutManager = GridLayoutManager(context, spanCount)
-        _binding?.playlistRecView?.layoutManager = GridLayoutManager(context, spanCount)
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        _binding?.playlistRecView?.layoutManager = GridLayoutManager(context, if (isLandscape) 2 else 1)
+        _binding?.bookmarksRecView?.layoutManager = GridLayoutManager(context, if (isLandscape) 5 else 3)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         _binding = FragmentLibraryBinding.bind(view)
         super.onViewCreated(view, savedInstanceState)
 
-        val spanCount = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 5 else 3
-        binding.playlistRecView.layoutManager = GridLayoutManager(context, spanCount)
-        binding.bookmarksRecView.layoutManager = GridLayoutManager(context, spanCount)
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        binding.playlistRecView.layoutManager = GridLayoutManager(context, if (isLandscape) 2 else 1)
+        binding.bookmarksRecView.layoutManager = GridLayoutManager(context, if (isLandscape) 5 else 3)
 
+        binding.bookmarksRecView.itemAnimator = null
+        binding.playlistRecView.itemAnimator = null
         binding.bookmarksRecView.adapter = playlistBookmarkAdapter
         binding.playlistRecView.adapter = playlistsAdapter
 
-        // Apply tactile spring feedback to FAB, cards, and action buttons
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                libraryViewModel.uiState.collect { state ->
+                    if (state.playlistsError) {
+                        Toast.makeText(context, R.string.unknown_error, Toast.LENGTH_SHORT).show()
+                        libraryViewModel.clearPlaylistsError()
+                    }
+                    if (state.hasLoadedPlaylists || state.bookmarks.isNotEmpty()) {
+                        renderFilteredCollections()
+                    }
+                }
+            }
+        }
+
+        // Apply tactile spring feedback to cards and action buttons
         binding.btnCreatePlaylist.addSpringTouchFeedback()
         binding.sortTV.addSpringTouchFeedback()
-        binding.btnGlobalShuffle.addSpringTouchFeedback()
-        binding.searchFab.addSpringTouchFeedback()
+        binding.btnCollectSearch.addSpringTouchFeedback()
+
+        binding.btnCollectSearch.setOnClickListener {
+            findNavController().navigate(R.id.openSearch)
+        }
 
         // listen for playlists to become deleted
         playlistsAdapter.registerAdapterDataObserver(object :
@@ -91,13 +95,7 @@ class LibraryFragment : DynamicLayoutManagerFragment(R.layout.fragment_library) 
             }
         })
 
-        fetchPlaylists()
-        initBookmarks()
-
-        binding.btnGlobalShuffle.setOnClickListener {
-            it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-            shuffleAllLibrary()
-        }
+        libraryViewModel.refreshAll()
 
         binding.btnCreatePlaylist.setOnClickListener {
             CreatePlaylistDialog().show(childFragmentManager, CreatePlaylistDialog::class.java.name)
@@ -109,38 +107,43 @@ class LibraryFragment : DynamicLayoutManagerFragment(R.layout.fragment_library) 
         ) { _, resultBundle ->
             val isPlaylistCreated = resultBundle.getBoolean(IntentData.playlistTask)
             if (isPlaylistCreated) {
-                fetchPlaylists()
+                libraryViewModel.fetchPlaylists()
             }
         }
 
         val updateCallback: (String, Bundle) -> Unit = { _, _ ->
-            fetchPlaylists()
-            initBookmarks()
+            libraryViewModel.refreshAll()
         }
         parentFragmentManager.setFragmentResultListener("playlist_reload_key", viewLifecycleOwner, updateCallback)
         parentFragmentManager.setFragmentResultListener(PlaylistOptionsBottomSheet.PLAYLIST_OPTIONS_REQUEST_KEY, viewLifecycleOwner, updateCallback)
         activity?.supportFragmentManager?.setFragmentResultListener("playlist_reload_key", viewLifecycleOwner, updateCallback)
         activity?.supportFragmentManager?.setFragmentResultListener(PlaylistOptionsBottomSheet.PLAYLIST_OPTIONS_REQUEST_KEY, viewLifecycleOwner, updateCallback)
-        binding.searchFab.setOnClickListener {
-            findNavController().navigate(R.id.openSearch)
-        }
 
         val updateLibraryBottomPadding = {
-            val isMini = commonPlayerViewModel.isMiniPlayerVisible.value == true
-            val navBottom = commonPlayerViewModel.systemBarInsets.value?.bottom ?: 0
-            val bottomInset = if (isMini) (82f.dpToPx() + navBottom) else (navBottom + 16f.dpToPx())
-            binding.libraryScrollView.animatePaddingBottom(bottomInset)
-            binding.searchFab.animate()
-                .translationY(if (isMini) -(82f.dpToPx() + navBottom).toFloat() else -navBottom.toFloat())
-                .setDuration(200)
-                .start()
+            val b = _binding
+            if (b != null) {
+                val isMini = commonPlayerViewModel.isMiniPlayerVisible.value == true
+                val bottomOffset = commonPlayerViewModel.bottomNavOffsetPx.value ?: 0
+                val navBottom = if (bottomOffset > 0) 0 else (commonPlayerViewModel.systemBarInsets.value?.bottom ?: 0)
+                val fabBottom = if (isMini) (88f.dpToPx() + navBottom) else (16f.dpToPx() + navBottom)
+                val bottomInset = if (isMini) (152f.dpToPx() + navBottom) else (84f.dpToPx() + navBottom)
+                b.libraryScrollView.animatePaddingBottom(bottomInset)
+                (b.btnCollectSearch.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                    if (lp.bottomMargin != fabBottom) {
+                        lp.bottomMargin = fabBottom
+                        b.btnCollectSearch.layoutParams = lp
+                    }
+                }
+            }
         }
 
         commonPlayerViewModel.isMiniPlayerVisible.observe(viewLifecycleOwner) {
             updateLibraryBottomPadding()
         }
-
         commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) {
+            updateLibraryBottomPadding()
+        }
+        commonPlayerViewModel.bottomNavOffsetPx.observe(viewLifecycleOwner) {
             updateLibraryBottomPadding()
         }
 
@@ -163,7 +166,7 @@ class LibraryFragment : DynamicLayoutManagerFragment(R.layout.fragment_library) 
                     binding.sortTV.tooltipText = selectedSort
                     val value = sortOptionValues[index]
                     PreferenceHelper.putString("playlists_order", value)
-                    fetchPlaylists()
+                    libraryViewModel.fetchPlaylists()
                 }
             }.show(childFragmentManager)
         }
@@ -176,81 +179,20 @@ class LibraryFragment : DynamicLayoutManagerFragment(R.layout.fragment_library) 
 
     override fun onResume() {
         super.onResume()
-        fetchPlaylists()
-        initBookmarks()
+        libraryViewModel.refreshAll()
     }
 
-    private fun shuffleAllLibrary() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val (offlineTracks, localPlaylists) = withContext(Dispatchers.IO) {
-                val offline = LocalAudioMatcher.getAllOfflineStreamItems()
-                val playlists = try {
-                    DatabaseHolder.Database.localPlaylistsDao().getAll()
-                } catch (e: Exception) {
-                    emptyList()
-                }
-                offline to playlists
-            }
-            val playlistStreams = localPlaylists.flatMap { it.videos.map { v -> v.toStreamItem() } }
-            val combined = (offlineTracks + playlistStreams).distinctBy { (it.url ?: "").toID() }
-            if (combined.isNotEmpty()) {
-                val shuffled = combined.shuffled()
-                val first = shuffled.first()
-                val firstUrl = first.url.orEmpty()
-                PlayingQueue.setStreams(shuffled, first)
-                val isLocal = first.source == "offline" || LocalAudioMatcher.getLocalPath(firstUrl) != null || (firstUrl.startsWith("/") && java.io.File(firstUrl).exists())
-                NavigationHelper.navigateVideo(
-                    requireContext(),
-                    playerData = PlayerData(
-                        videoId = firstUrl.toID(),
-                        isOffline = isLocal,
-                        keepQueue = true,
-                        source = if (isLocal) "offline" else first.source
-                    ),
-                    audioOnlyPlayerRequested = true
-                )
-            } else {
-                Toast.makeText(context, R.string.emptyList, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    private fun renderFilteredCollections() {
+        val binding = _binding ?: return
+        val filteredBookmarks = libraryViewModel.filterBookmarks(null)
+        binding.bookmarksContainer.isVisible = filteredBookmarks.isNotEmpty()
+        playlistBookmarkAdapter.submitList(filteredBookmarks)
 
-    private fun initBookmarks() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val bookmarks = withContext(Dispatchers.IO) {
-                DatabaseHolder.Database.playlistBookmarkDao().getAll()
-            }
-
-            val binding = _binding ?: return@launch
-
-            binding.bookmarksContainer.isVisible = bookmarks.isNotEmpty()
-            if (bookmarks.isNotEmpty()) {
-                playlistBookmarkAdapter.submitList(bookmarks)
-            }
-        }
-    }
-
-    private fun fetchPlaylists() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val playlists = try {
-                withContext(Dispatchers.IO) {
-                    PlaylistsHelper.getPlaylists()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG(), e.toString())
-                Toast.makeText(context, R.string.unknown_error, Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-
-            val binding = _binding ?: return@launch
-
-            // also update playlists recycler when the playlists are empty in order to remove
-            // playlists that were removed by the user
-            showPlaylists(playlists)
-            if (playlists.isEmpty()) {
-                binding.sortTV.isVisible = false
-                binding.nothingHere.isVisible = true
-            }
+        val filteredPlaylists = libraryViewModel.filterPlaylists(null)
+        showPlaylists(filteredPlaylists)
+        if (filteredPlaylists.isEmpty()) {
+            binding.sortTV.isVisible = false
+            binding.nothingHere.isVisible = true
         }
     }
 

@@ -15,7 +15,9 @@ import androidx.core.view.isVisible
 import androidx.core.view.setPadding
 import androidx.core.view.updatePadding
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.GridLayoutManager
@@ -51,7 +53,6 @@ import app.libre.ui.base.BaseActivity
 import app.libre.ui.base.DynamicLayoutManagerFragment
 import app.libre.ui.extensions.addOnBottomReachedListener
 import app.libre.ui.models.CommonPlayerViewModel
-import app.libre.ui.models.PlaylistViewModel
 import app.libre.ui.sheets.BaseBottomSheet
 import app.libre.ui.sheets.PlaylistOptionsBottomSheet
 import app.libre.util.PlayingQueue
@@ -85,24 +86,45 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
 
     // view models
     private val commonPlayerViewModel: CommonPlayerViewModel by activityViewModels()
-    private val playlistViewModel: PlaylistViewModel by activityViewModels()
     private var selectedSortOrder = 1
     private val sortOptions by lazy { resources.getStringArray(R.array.playlistSortOptions) }
     private var recyclerViewState: Parcelable? = null
+    private var filterQuery: String = ""
+    private var durationJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         playlistId = args.playlistId
         val detectedType = PlaylistsHelper.getPlaylistType(playlistId)
         playlistType = if (detectedType == PlaylistType.LOCAL) PlaylistType.LOCAL else args.playlistType
+        filterQuery = savedInstanceState?.getString(KEY_FILTER_QUERY).orEmpty()
         selectedSortOrder = PreferenceHelper.getInt(
             "playlist_sort_$playlistId",
             PreferenceHelper.getInt(app.libre.constants.PreferenceKeys.DEFAULT_PLAYLIST_SORT_ORDER, 1)
         )
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_FILTER_QUERY, filterQuery)
+    }
+
     override fun setLayoutManagers(gridItems: Int) {
-        _binding?.playlistRecView?.layoutManager = GridLayoutManager(context, gridItems.ceilHalf())
+        updateRecyclerLayoutManager(gridItems)
+    }
+
+    private fun updateRecyclerLayoutManager(baseGridItems: Int? = null) {
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val g = baseGridItems ?: resources.getInteger(
+            if (isLandscape) R.integer.grid_items_landscape else R.integer.grid_items
+        )
+        val span = g.ceilHalf()
+        val lm = _binding?.playlistRecView?.layoutManager as? GridLayoutManager
+        if (lm != null) {
+            lm.spanCount = span
+        } else {
+            _binding?.playlistRecView?.layoutManager = GridLayoutManager(context, span)
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -113,6 +135,42 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
 
         parentFragmentManager.setFragmentResultListener("playlist_reload_key", viewLifecycleOwner) { _, _ ->
             fetchPlaylist()
+        }
+
+        binding.playlistRecView.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        binding.playlistRecView.isFocusable = false
+        binding.playlistRecView.itemAnimator = null
+
+        if (filterQuery.isNotEmpty()) {
+            binding.playlistFilterInput.setText(filterQuery)
+            binding.playlistFilterInput.setSelection(filterQuery.length)
+            binding.btnClearPlaylistFilter.isVisible = true
+        }
+
+        binding.playlistFilterInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                filterQuery = s?.toString().orEmpty()
+                binding.btnClearPlaylistFilter.isVisible = filterQuery.isNotEmpty()
+                if (!isLoading) showPlaylistVideos()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        binding.playlistFilterInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH ||
+                actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            ) {
+                val imm = context?.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                imm?.hideSoftInputFromWindow(binding.playlistFilterInput.windowToken, 0)
+                true
+            } else false
+        }
+        binding.btnClearPlaylistFilter.setOnClickListener {
+            binding.playlistFilterInput.setText("")
+            filterQuery = ""
+            binding.btnClearPlaylistFilter.isGone = true
+            binding.playlistFilterInput.requestFocus()
+            if (!isLoading) showPlaylistVideos()
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
@@ -156,11 +214,25 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
             binding.playlistRecView.animatePaddingBottom(targetPad)
         }
 
+        val updateTopBarInset = { insets: androidx.core.graphics.Insets? ->
+            val b = _binding
+            if (b != null && insets != null && b.playlistAppBar.paddingTop != insets.top) {
+                b.playlistAppBar.setPadding(
+                    b.playlistAppBar.paddingLeft,
+                    insets.top,
+                    b.playlistAppBar.paddingRight,
+                    b.playlistAppBar.paddingBottom
+                )
+            }
+        }
+        updateTopBarInset(commonPlayerViewModel.systemBarInsets.value)
+
         commonPlayerViewModel.isMiniPlayerVisible.observe(viewLifecycleOwner) {
             updateRecyclerBottomPadding()
         }
 
-        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) {
+        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) { insets ->
+            updateTopBarInset(insets)
             updateRecyclerBottomPadding()
         }
 
@@ -303,10 +375,6 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
 
             showPlaylistVideos()
 
-            playlistViewModel.searchQuery.observe(viewLifecycleOwner) {
-                showPlaylistVideos()
-            }
-
             // show playlist options
             binding.optionsMenu.setOnClickListener {
                 val sheet = PlaylistOptionsBottomSheet()
@@ -349,19 +417,22 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
                 binding.playAll.isVisible = true
                 binding.shuffleBTN.isVisible = true
                 binding.playAll.setOnClickListener {
-                    startVideoItemPlayback(getSortedVideos().first().item)
+                    val active = getActiveSortedVideos()
+                    val first = active.firstOrNull()?.item ?: return@setOnClickListener
+                    startVideoItemPlayback(first, active)
                 }
                 binding.shuffleBTN.setOnClickListener {
                     val albumArt = playlistThumbnailUrl
                     val isTrueAlbum = playlistId.startsWith("OLAK") || playlistId.startsWith("MPRE") || playlistId.startsWith("jsa_album_")
-                    val sortedStreams = getSortedVideos()
+                    val isLocal = playlistType == PlaylistType.LOCAL
+                    val sortedStreams = getActiveSortedVideos()
                     val queueItems = sortedStreams.map {
                         val base = it.item
                         val cleanUrl = base.url?.toID() ?: base.url
                         if (!albumArt.isNullOrBlank() && isTrueAlbum) {
-                            base.copy(url = cleanUrl, thumbnail = albumArt, albumName = playlistName, albumId = playlistId, source = base.source ?: if (isTrueAlbum) "ytm" else null)
+                            base.copy(url = cleanUrl, thumbnail = albumArt, albumName = playlistName, albumId = playlistId, source = base.source ?: "ytm")
                         } else {
-                            base.copy(url = cleanUrl)
+                            base.copy(url = cleanUrl, source = base.source ?: if (isLocal) "offline" else null)
                         }
                     }
                     val shuffled = PlayingQueue.smartShuffleList(queueItems)
@@ -440,13 +511,16 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
         )
     }
 
-    private fun startVideoItemPlayback(streamItem: StreamItem) {
+    private fun startVideoItemPlayback(
+        streamItem: StreamItem,
+        overrideSorted: List<PlaylistItem>? = null
+    ) {
         if (playlistFeed.isEmpty()) return
 
         val albumArt = playlistThumbnailUrl
         val isTrueAlbum = playlistId.startsWith("OLAK") || playlistId.startsWith("MPRE") || playlistId.startsWith("jsa_album_")
-        val isLocal = playlistType == PlaylistType.LOCAL || playlistId == PlaylistsHelper.OFFLINE_PLAYLIST_ID
-        val sortedStreams = getSortedVideos()
+        val isLocal = playlistType == PlaylistType.LOCAL
+        val sortedStreams = overrideSorted ?: getActiveSortedVideos()
         val queueItems = sortedStreams.map {
             val base = it.item
             val cleanUrl = base.url?.toID() ?: base.url
@@ -592,16 +666,25 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
         return list
     }
 
+    private fun getActiveSortedVideos(): List<PlaylistItem> =
+        cachedSortedVideos ?: getSortedVideos()
+
     private var filterJob: kotlinx.coroutines.Job? = null
 
     private fun showPlaylistVideos() {
         filterJob?.cancel()
-        val rawQuery = playlistViewModel.searchQuery.value?.trim()?.lowercase(Locale.US)
+        val rawQuery = filterQuery.trim().lowercase(Locale.US)
+        updateRecyclerLayoutManager()
+
+        if (binding.playlistRecView.adapter !== playlistAdapter) {
+            binding.playlistRecView.adapter = playlistAdapter
+        }
+        if (playlistName != null) binding.playlistName.text = playlistName
 
         // 1. Immediately compute or retrieve sorted items using in-memory metadata
-        val sorted = cachedSortedVideos ?: getSortedVideos()
+        val sorted = getActiveSortedVideos()
 
-        if (rawQuery.isNullOrEmpty()) {
+        if (rawQuery.isEmpty()) {
             // Instant render: submit to adapter immediately without blocking on search indexing
             playlistAdapter?.submitList(sorted)
             updatePlaylistDuration(sorted)
@@ -613,12 +696,11 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
             return
         }
 
-        // 2. If a search query is active, filter using the search list
+        // 2. If a search query is active, filter using the search list (including transliteration folding)
         filterJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Default) {
             val searchList = ensureSearchList(sorted)
-            val terms = rawQuery.split("\\s+".toRegex()).filter { it.isNotEmpty() }
             val result = searchList.filter { (_, combinedText) ->
-                terms.all { term -> combinedText.contains(term) }
+                app.libre.helpers.LocalAudioMatcher.matchesFoldedQuery(combinedText, rawQuery)
             }.map { it.first }
 
             withContext(Dispatchers.Main) {
@@ -804,13 +886,27 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
 
     @SuppressLint("SetTextI18n")
     private fun updatePlaylistDuration(updatedList: List<PlaylistItem>) {
+        durationJob?.cancel()
         val totalDuration = updatedList.sumOf { it.item.duration ?: 0 }
         val playlistCount = updatedList.size
-        binding.playlistInfo.text = getChannelAndVideoString(
+        val baseInfo = getChannelAndVideoString(
             Playlist(name = playlistName, videos = playlistCount),
             playlistCount,
             totalDuration
         )
+        binding.playlistInfo.text = baseInfo
+        if (playlistType == PlaylistType.LOCAL && playlistCount > 0) {
+            val itemsSnapshot = updatedList.map { it.item.url.orEmpty().toID() }
+            durationJob = viewLifecycleOwner.lifecycleScope.launch {
+                val offlineMatchedCount = withContext(Dispatchers.Default) {
+                    itemsSnapshot.count { vid ->
+                        app.libre.helpers.LocalAudioMatcher.getLocalPath(vid) != null
+                    }
+                }
+                val b = _binding ?: return@launch
+                b.playlistInfo.text = "$baseInfo • $offlineMatchedCount/$playlistCount offline"
+            }
+        }
     }
 
     // Update the Cover/Thumbnail of the playlist if the first video was removed
@@ -868,5 +964,9 @@ class PlaylistFragment : DynamicLayoutManagerFragment(R.layout.fragment_playlist
         super.onConfigurationChanged(newConfig)
         // manually restore the recyclerview state due to https://github.com/material-components/material-components-android/issues/3473
         binding.playlistRecView.layoutManager?.onRestoreInstanceState(recyclerViewState)
+    }
+
+    companion object {
+        private const val KEY_FILTER_QUERY = "playlist_filter_query"
     }
 }

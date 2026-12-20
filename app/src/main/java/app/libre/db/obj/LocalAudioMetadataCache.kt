@@ -1,5 +1,6 @@
 package app.libre.db.obj
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -23,6 +24,12 @@ data class LocalAudioMetadataCache(
     val uploader: String,
     val thumbnailUrl: String,
     val duration: Long,
-    val cachedAtMs: Long = System.currentTimeMillis()
+    val cachedAtMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0")
+    val fileSize: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val lastModifiedMs: Long = 0L,
+    @ColumnInfo(defaultValue = "''")
+    val album: String = ""
 )
 

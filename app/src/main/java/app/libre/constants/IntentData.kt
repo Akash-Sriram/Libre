@@ -62,4 +62,6 @@ object IntentData {
     const val category = "category"
     const val noAutoVideoSwitch = "noAutoVideoSwitch"
     const val isLocalPlaylist = "isLocalPlaylist"
+    const val startPaused = "startPaused"
+    const val restorePositionMs = "restorePositionMs"
 }

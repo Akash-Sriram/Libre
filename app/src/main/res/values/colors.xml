@@ -403,4 +403,8 @@
     <color name="violet_theme_dark_inverseSurface">#EFDBFF</color>
     <color name="violet_theme_dark_inversePrimary">#714AAA</color>
 
+    <!-- Semantic offline / status accent -->
+    <color name="offline_status_green">#00B368</color>
+    <color name="offline_status_green_bg">#2200B368</color>
+
 </resources>

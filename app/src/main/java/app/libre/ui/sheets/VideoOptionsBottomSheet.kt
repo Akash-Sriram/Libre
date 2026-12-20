@@ -114,6 +114,71 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.actionAddToQueue.addSpringTouchFeedback()
         binding.actionPlayBackground.addSpringTouchFeedback()
         binding.actionAddToPlaylist.addSpringTouchFeedback()
+        binding.actionToggleFavorite.addSpringTouchFeedback()
+
+        val hasLocalTrack = streamItem.source == "offline" ||
+            videoId.startsWith("/") ||
+            app.libre.helpers.LocalAudioMatcher.getLocalPathFast(videoId) != null
+        if (hasLocalTrack) {
+            binding.actionToggleFavorite.isVisible = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                val isFav = app.libre.helpers.LocalPlayStatsHelper.isFavorite(videoId)
+                if (!isAdded) return@launch
+                binding.labelToggleFavorite.setText(if (isFav) R.string.favorite_remove else R.string.favorite_add)
+                binding.iconToggleFavorite.setColorFilter(
+                    if (isFav) androidx.core.content.ContextCompat.getColor(requireContext(), R.color.offline_status_green)
+                    else app.libre.helpers.ThemeHelper.getThemeColor(requireContext(), com.google.android.material.R.attr.colorOnSurface)
+                )
+            }
+            binding.actionToggleFavorite.setOnClickListener {
+                val appCtx = context?.applicationContext
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val nowFav = app.libre.helpers.LocalPlayStatsHelper.toggleFavorite(videoId)
+                    appCtx?.let { ctx ->
+                        android.widget.Toast.makeText(
+                            ctx,
+                            if (nowFav) R.string.added_to_favorites else R.string.removed_from_favorites,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    dismiss()
+                }
+            }
+
+            binding.actionAudioInfo.isVisible = true
+            binding.actionAudioInfo.addSpringTouchFeedback()
+            binding.actionAudioInfo.setOnClickListener {
+                val ctx = context ?: return@setOnClickListener
+                val resolvedPath = if (videoId.startsWith("/")) videoId else app.libre.helpers.LocalAudioMatcher.getLocalPathFast(videoId)
+                if (resolvedPath.isNullOrBlank()) return@setOnClickListener
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        app.libre.helpers.LocalAudioTagReader.readAudioTechInfo(resolvedPath)
+                    }
+                    if (!isAdded || info == null) return@launch
+                    val sizeText = android.text.format.Formatter.formatShortFileSize(ctx, info.fileSizeBytes)
+                    val channelLabel = when (info.channelCount) {
+                        1 -> "Mono (1 ch)"
+                        2 -> "Stereo (2 ch)"
+                        in 3..16 -> "${info.channelCount} ch"
+                        else -> "—"
+                    }
+                    val details = buildString {
+                        appendLine("Format: ${info.codec}")
+                        if (info.bitrateKbps > 0) appendLine("Bitrate: ${info.bitrateKbps} kbps")
+                        if (info.sampleRateHz > 0) appendLine("Sample rate: ${info.sampleRateHz} Hz")
+                        appendLine("Channels: $channelLabel")
+                        appendLine("Size: $sizeText")
+                        append("Path: ${info.filePath}")
+                    }
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                        .setTitle(displayTitle.ifBlank { getString(R.string.audio_details) })
+                        .setMessage(details)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
+            }
+        }
         binding.actionShare.addSpringTouchFeedback()
         binding.actionCopyLink.addSpringTouchFeedback()
         binding.actionChannel.addSpringTouchFeedback()

@@ -53,7 +53,7 @@
             motion:layout_constraintTop_toTopOf="@id/audio_player_container" />
         <Constraint
             android:id="@+id/miniPlayerControls"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="72dp"
             android:alpha="0"
             android:visibility="gone"
@@ -89,7 +89,7 @@
             motion:layout_constraintTop_toTopOf="@id/audio_player_container" />
         <Constraint
             android:id="@+id/miniPlayerControls"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="72dp"
             android:alpha="1"
             android:visibility="visible"

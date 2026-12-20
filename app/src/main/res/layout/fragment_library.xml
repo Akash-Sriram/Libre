@@ -18,9 +18,6 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-
-
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -41,74 +38,29 @@
                             android:layout_weight="1"
                             android:maxLines="1"
                             android:text="@string/playlists"
-                            android:textColor="?android:attr/textColorPrimary"
+                            android:textColor="?attr/colorOnSurface"
                             android:textSize="22sp"
                             android:textStyle="bold" />
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btn_global_shuffle"
-                            style="?materialIconButtonFilledTonalStyle"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:minWidth="40dp"
-                            android:minHeight="40dp"
-                            android:layout_marginEnd="8dp"
-                            android:insetLeft="0dp"
-                            android:insetTop="0dp"
-                            android:insetRight="0dp"
-                            android:insetBottom="0dp"
-                            android:padding="0dp"
-                            android:contentDescription="@string/shuffle"
-                            android:tooltipText="@string/shuffle"
-                            app:cornerRadius="20dp"
-                            app:icon="@drawable/ic_shuffle"
-                            app:iconGravity="textStart"
-                            app:iconPadding="0dp"
-                            app:iconTint="?attr/colorPrimary"
-                            app:iconSize="20dp" />
-
-                        <com.google.android.material.button.MaterialButton
+                        <ImageButton
                             android:id="@+id/btn_create_playlist"
-                            style="?materialIconButtonFilledTonalStyle"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:minWidth="40dp"
-                            android:minHeight="40dp"
-                            android:layout_marginEnd="8dp"
-                            android:insetLeft="0dp"
-                            android:insetTop="0dp"
-                            android:insetRight="0dp"
-                            android:insetBottom="0dp"
-                            android:padding="0dp"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
                             android:contentDescription="@string/new_playlist_short"
+                            android:src="@drawable/ic_add"
                             android:tooltipText="@string/new_playlist_short"
-                            app:cornerRadius="20dp"
-                            app:icon="@drawable/ic_add"
-                            app:iconGravity="textStart"
-                            app:iconPadding="0dp"
-                            app:iconTint="?attr/colorPrimary"
-                            app:iconSize="20dp" />
+                            app:tint="?attr/colorOnSurfaceVariant" />
 
-                        <com.google.android.material.button.MaterialButton
+                        <ImageButton
                             android:id="@+id/sortTV"
-                            style="?materialIconButtonFilledTonalStyle"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:minWidth="40dp"
-                            android:minHeight="40dp"
-                            android:insetLeft="0dp"
-                            android:insetTop="0dp"
-                            android:insetRight="0dp"
-                            android:insetBottom="0dp"
-                            android:padding="0dp"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
                             android:contentDescription="@string/tooltip_sort"
+                            android:src="@drawable/ic_swap_vert"
                             android:tooltipText="@string/tooltip_sort"
-                            app:cornerRadius="20dp"
-                            app:icon="@drawable/ic_swap_vert"
-                            app:iconGravity="textStart"
-                            app:iconPadding="0dp"
-                            app:iconTint="?attr/colorPrimary"
-                            app:iconSize="20dp" />
+                            app:tint="?attr/colorOnSurfaceVariant" />
 
                     </LinearLayout>
 
@@ -125,13 +77,15 @@
                             android:layout_height="100dp"
                             android:layout_gravity="center"
                             android:layout_marginBottom="16dp"
-                            android:src="@drawable/ic_list" />
+                            android:src="@drawable/ic_list"
+                            app:tint="?attr/colorOnSurfaceVariant" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_gravity="center"
                             android:text="@string/emptyList"
+                            android:textColor="?attr/colorOnSurfaceVariant"
                             android:textSize="20sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -156,6 +110,7 @@
                         android:layout_height="wrap_content"
                         android:padding="8dp"
                         android:text="@string/bookmarks"
+                        android:textColor="?attr/colorOnSurface"
                         android:textSize="20sp"
                         android:textStyle="bold" />
 
@@ -172,18 +127,16 @@
     </androidx.core.widget.NestedScrollView>
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/search_fab"
-        android:tooltipText="@string/search_hint"
-        android:contentDescription="@string/search_hint"
+        android:id="@+id/btn_collect_search"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginTop="16dp"
         android:layout_marginBottom="16dp"
+        android:contentDescription="@string/search_hint"
+        android:src="@drawable/ic_search"
         app:backgroundTint="?attr/colorPrimaryContainer"
-        app:srcCompat="@drawable/ic_search"
+        app:elevation="4dp"
         app:tint="?attr/colorOnPrimaryContainer" />
 
 </FrameLayout>

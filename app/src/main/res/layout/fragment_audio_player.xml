@@ -83,21 +83,22 @@
                 android:layout_height="match_parent"
                 android:layout_marginHorizontal="20dp"
                 android:layout_marginVertical="10dp"
-                android:visibility="gone">
+                android:visibility="invisible">
 
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/lyrics_recycler"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:scrollbars="vertical"
                     android:clipToPadding="false"
-                    android:paddingVertical="40dp" />
+                    android:paddingVertical="48dp"
+                    android:scrollbars="none"
+                    android:visibility="invisible" />
 
                 <androidx.core.widget.NestedScrollView
                     android:id="@+id/plain_lyrics_scroll"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:visibility="gone">
+                    android:visibility="invisible">
                     
                     <TextView
                         android:id="@+id/plain_lyrics_text"
@@ -107,7 +108,7 @@
                         android:textSize="20sp"
                         android:textStyle="bold"
                         android:lineSpacingMultiplier="1.4"
-                        android:textColor="?android:attr/textColorPrimary"
+                        android:textColor="?attr/colorOnSurface"
                         android:gravity="center_horizontal" />
                 </androidx.core.widget.NestedScrollView>
 
@@ -117,6 +118,8 @@
                     android:layout_height="match_parent"
                     android:gravity="center"
                     android:orientation="vertical"
+                    android:visibility="invisible">
+                    android:orientation="vertical"
                     android:visibility="gone">
 
                     <ImageView
@@ -124,7 +127,7 @@
                         android:layout_height="48dp"
                         android:src="@drawable/ic_lyrics"
                         android:alpha="0.38"
-                        app:tint="?android:attr/textColorPrimary"
+                        app:tint="?attr/colorOnSurface"
                         tools:ignore="ContentDescription" />
 
                     <TextView
@@ -134,7 +137,7 @@
                         android:layout_marginTop="12dp"
                         android:text="@string/lyrics_not_available"
                         android:textSize="15sp"
-                        android:textColor="?android:attr/textColorSecondary" />
+                        android:textColor="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
 
             </FrameLayout>
@@ -199,7 +202,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:textAlignment="center"
-                android:textColor="?android:attr/textColorPrimary"
+                android:textColor="?attr/colorOnSurface"
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
@@ -210,7 +213,7 @@
                 android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:textAlignment="center"
-                android:textColor="?android:attr/textColorSecondary"
+                android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="15sp"
                 android:fontFamily="sans-serif-medium"
                 android:ellipsize="end"
@@ -223,7 +226,7 @@
                 android:layout_marginTop="3dp"
                 android:gravity="center"
                 android:textAlignment="center"
-                android:textColor="?android:attr/textColorSecondary"
+                android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="13sp"
                 android:fontFamily="sans-serif"
                 android:alpha="0.8"
@@ -231,6 +234,23 @@
                 android:maxLines="1"
                 android:visibility="gone"
                 tools:text="Ethir Neechal • 2013" />
+
+            <TextView
+                android:id="@+id/playback_source_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/rounded_ripple"
+                android:backgroundTint="?attr/colorSurfaceContainerHigh"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="3dp"
+                android:textColor="?attr/colorPrimary"
+                android:textSize="11sp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.04"
+                android:visibility="gone"
+                tools:text="Offline"
+                tools:visibility="visible" />
 
         </LinearLayout>
 
@@ -289,7 +309,7 @@
                 android:gravity="center"
                 android:contentDescription="@string/rewind"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_rewind_md" />
 
             <com.google.android.material.button.MaterialButton
@@ -302,7 +322,7 @@
                 android:gravity="center"
                 android:contentDescription="@string/previous"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_prev" />
 
             <com.google.android.material.button.MaterialButton
@@ -310,11 +330,11 @@
                 style="?attr/materialIconButtonFilledStyle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="3"
+                android:layout_weight="2.6"
                 android:gravity="center"
                 android:contentDescription="@string/tooltip_play"
                 app:iconGravity="textStart"
-                app:iconSize="55dp"
+                app:iconSize="50dp"
                 app:icon="@drawable/ic_pause" />
 
             <com.google.android.material.button.MaterialButton
@@ -327,7 +347,7 @@
                 android:gravity="center"
                 android:contentDescription="@string/next"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_next" />
 
             <com.google.android.material.button.MaterialButton
@@ -340,16 +360,14 @@
                 android:gravity="center"
                 android:contentDescription="@string/forward"
                 app:iconGravity="textStart"
-                app:iconSize="35dp"
+                app:iconSize="30dp"
                 app:icon="@drawable/ic_forward_md" />
 
         </LinearLayout>
 
-        <LinearLayout
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
             android:paddingHorizontal="20dp"
             android:paddingVertical="16dp">
 
@@ -358,76 +376,77 @@
                 style="?materialIconButtonFilledTonalStyle"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                app:cornerRadius="24dp"
                 android:contentDescription="@string/shuffle"
+                app:cornerRadius="24dp"
                 app:icon="@drawable/ic_shuffle"
-                app:iconTint="?attr/colorOnSurfaceVariant" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/open_queue"
+                app:layout_constraintHorizontal_chainStyle="spread"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/open_queue"
                 style="?materialIconButtonFilledTonalStyle"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                app:cornerRadius="24dp"
                 android:contentDescription="@string/queue"
-                app:icon="@drawable/ic_queue" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
+                app:cornerRadius="24dp"
+                app:icon="@drawable/ic_queue"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/open_lyrics"
+                app:layout_constraintStart_toEndOf="@id/shuffleBTN"
+                app:layout_constraintTop_toTopOf="parent" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/open_lyrics"
                 style="?materialIconButtonFilledTonalStyle"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                app:cornerRadius="24dp"
                 android:contentDescription="@string/lyrics"
-                app:icon="@drawable/ic_lyrics" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
+                app:cornerRadius="24dp"
+                app:icon="@drawable/ic_lyrics"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/repeatBTN"
+                app:layout_constraintStart_toEndOf="@id/open_queue"
+                app:layout_constraintTop_toTopOf="parent" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/repeatBTN"
                 style="?materialIconButtonFilledTonalStyle"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                app:cornerRadius="24dp"
                 android:contentDescription="@string/repeat"
+                app:cornerRadius="24dp"
                 app:icon="@drawable/ic_repeat"
-                app:iconTint="?attr/colorOnSurfaceVariant" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="0dp"
-                android:layout_weight="1" />
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/open_video"
+                app:layout_constraintStart_toEndOf="@id/open_lyrics"
+                app:layout_constraintTop_toTopOf="parent" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/open_video"
                 style="?materialIconButtonFilledTonalStyle"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                app:cornerRadius="24dp"
                 android:contentDescription="@string/video"
-                app:icon="@drawable/ic_video" />
+                app:cornerRadius="24dp"
+                app:icon="@drawable/ic_video"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toEndOf="@id/repeatBTN"
+                app:layout_constraintTop_toTopOf="parent" />
 
-        </LinearLayout>
+        </androidx.constraintlayout.widget.ConstraintLayout>
     </LinearLayout>
 
     </FrameLayout>
 
     <LinearLayout
         android:id="@+id/miniPlayerControls"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="72dp"
         android:alpha="0"
         android:orientation="vertical"
@@ -436,6 +455,20 @@
         app:layout_constraintEnd_toEndOf="@id/audio_player_container"
         app:layout_constraintStart_toStartOf="@id/audio_player_container"
         app:layout_constraintTop_toTopOf="@id/audio_player_container">
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/miniPlayerProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="20dp"
+            android:layout_marginTop="4dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            app:indicatorColor="?attr/colorPrimary"
+            app:trackColor="?attr/colorSurfaceContainerHighest"
+            app:trackCornerRadius="1dp"
+            app:trackThickness="2dp" />
 
         <!-- Row: thumbnail + title/artist + controls -->
         <LinearLayout
@@ -472,7 +505,7 @@
                     android:maxLines="1"
                     android:textSize="15sp"
                     android:textStyle="bold"
-                    android:textColor="?android:attr/textColorPrimary" />
+                    android:textColor="?attr/colorOnSurface" />
 
                 <TextView
                     android:id="@+id/miniPlayerArtist"
@@ -482,7 +515,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textSize="12sp"
-                    android:textColor="?android:attr/textColorSecondary" />
+                    android:textColor="?attr/colorOnSurfaceVariant" />
 
             </LinearLayout>
 

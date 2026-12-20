@@ -68,7 +68,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:paddingHorizontal="5dp"
                 android:paddingVertical="1.5dp"
-                android:textColor="#00B368"
+                android:textColor="@color/offline_status_green"
                 android:textSize="9.5sp"
                 tools:text="JioSaavn" />
 

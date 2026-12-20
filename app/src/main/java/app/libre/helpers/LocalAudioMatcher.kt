@@ -6,13 +6,22 @@ import android.os.Environment
 import android.util.Log
 import app.libre.LibreApp
 import app.libre.api.MediaServiceRepository
+import app.libre.api.obj.ContentItem
 import app.libre.api.obj.StreamItem
 import app.libre.db.DatabaseHolder
 import app.libre.db.obj.LocalAudioMetadataCache
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -48,6 +57,23 @@ object LocalAudioMatcher {
 
     /** videoId -> embedded album art bytes (lazy-extracted on first use) */
     private val embeddedArtCache = ConcurrentHashMap<String, ByteArray?>()
+
+    private val _scanVersion = MutableStateFlow(0)
+
+    /** Increments after initial DB restore and after each incremental filesystem scan finishes. */
+    val scanVersion: StateFlow<Int> = _scanVersion.asStateFlow()
+
+    // Precompiled regexes to avoid allocating Pattern objects per scan/match call
+    private val ARTIST_SPLIT_REGEX = Regex("""\b(feat|ft|with|and)\b|[,&]""")
+    private val YEAR_EXTRACT_REGEX = Regex("""\b(19\d\d|20\d\d)\b""")
+    private val SAFE_ART_NAME_REGEX = Regex("""[^a-zA-Z0-9_-]""")
+    private val FN_BRACKET_YT_REGEX = Regex("""[\[\(]([a-zA-Z0-9_-]{11})[\]\)]$""")
+    private val FN_SEP_YT_REGEX = Regex("""(?:[\s_-]+)([a-zA-Z0-9_-]{11})$""")
+    private val FN_JSA_BRACKET_REGEX = Regex("""[\[\(](?:jsa[:_])?([a-zA-Z0-9_-]{6,35})[\]\)]$""")
+    private val TEXT_YT_URL_REGEX = Regex("""(?:(?:https?://)?(?:www\.|music\.|m\.)?youtube\.com/(?:watch\?(?:[^\s"'>]*&)?v=|shorts/|v/|embed/|live/)|(?:https?://)?youtu\.be/)([a-zA-Z0-9_-]{11})""")
+    private val TEXT_JSA_URL_REGEX = Regex("""(?:jiosaavn\.com|saavn\.com)/(?:song/(?:[^/\s"'>]+/)?|s/song/[^/\s"'>]+/|album/[^/\s"'>]+/|pwa/[^/\s"'>]+/|featured/[^/\s"'>]+/)([A-Za-z0-9_-]{5,35})""")
+    private val AREA_YT_REGEX = Regex("""(?:(?:https?://)?(?:www\.|music\.|m\.)?youtube\.com/(?:watch\?(?:[^\s"'>]*&)?v=|shorts/|v/|embed/|live/)|(?:https?://)?youtu\.be/|\b)([a-zA-Z0-9_-]{11})\b""")
+    private val AREA_JSA_REGEX = Regex("""(?:jiosaavn\.com|saavn\.com)[^\s"'>]+/([A-Za-z0-9_-]{5,35})""")
 
     val indexedTrackCount: Int get() = localAudioMap.size
     val isScanning: Boolean get() = isIndexing
@@ -89,11 +115,22 @@ object LocalAudioMatcher {
     }
 
     /**
+     * Triggers an incremental rescan of the configured offline directory so edits synced via
+     * Syncthing (new files, deleted files, or updated tags/art) are picked up immediately.
+     */
+    fun rescanOfflineLibrary(context: Context, onComplete: ((count: Int) -> Unit)? = null) {
+        if (isIndexing) {
+            onComplete?.invoke(localAudioMap.size)
+            return
+        }
+        startAutoScan(context, onComplete)
+    }
+
+    /**
      * Entry point called on app start or manual rescan.
      *
      * Phase 1 (fast): Load previously scanned paths from DB → signals [dbRestoreReady].
-     * Phase 2 (slow): Scan filesystem for new files not yet in DB.
-     * Phase 3 (online): Background-prefetch metadata for newly discovered songs.
+     * Phase 2 (slow): Scan filesystem for new files and incrementally refresh modified files.
      */
     fun startAutoScan(context: Context, onComplete: ((count: Int) -> Unit)? = null) {
         if (isIndexing) {
@@ -115,10 +152,10 @@ object LocalAudioMatcher {
                 }
                 dao.deleteRecordings()
 
-                val dbPaths = dao.getAllLocalPaths()
+                val dbEntries = dao.getAll()
                 val restoredIds = mutableSetOf<String>()
                 val pathToRestoredId = mutableMapOf<String, String>()
-                for (entry in dbPaths) {
+                for (entry in dbEntries) {
                     val filePath = entry.localFilePath
                     if (filePath.contains("/Recordings/") || filePath.contains("/Call/")) {
                         dao.deleteByVideoId(entry.videoId)
@@ -128,21 +165,61 @@ object LocalAudioMatcher {
                         dao.deleteByVideoId(entry.videoId)
                         continue
                     }
-                    if (filePath.isNotEmpty() && File(filePath).exists()) {
+                    if (filePath.isNotEmpty()) {
                         localAudioMap[entry.videoId] = filePath
                         pathToRestoredId[filePath] = entry.videoId
                         restoredIds.add(entry.videoId)
-                        val file = File(filePath)
-                        val normName = normalizeTitle(file.nameWithoutExtension)
+                        val normName = normalizeTitle(File(filePath).nameWithoutExtension)
                         if (normName.isNotEmpty()) {
                             titleToPathMap[normName] = filePath
                         }
-                    } else if (filePath.isNotEmpty()) {
-                        Log.i(TAG, "Stale entry removed: ${entry.videoId}")
-                        dao.deleteByVideoId(entry.videoId)
+                        val normDbTitle = normalizeTitle(entry.title)
+                        if (normDbTitle.isNotEmpty()) {
+                            titleToPathMap[normDbTitle] = filePath
+                            val normArtist = normalizeTitle(entry.uploader)
+                            if (normArtist.isNotEmpty()) {
+                                titleToPathMap["$normArtist $normDbTitle"] = filePath
+                                titleToPathMap["$normDbTitle $normArtist"] = filePath
+                            }
+                        }
+                        if (entry.title.isNotBlank() || entry.album.isNotBlank() || entry.uploader.isNotBlank()) {
+                            val seed = LocalAudioTags(
+                                artist = entry.uploader.takeIf { it.isNotBlank() },
+                                album = entry.album.takeIf { it.isNotBlank() },
+                                year = null,
+                                trackNumber = null,
+                                albumArtist = null,
+                                genre = null,
+                                title = entry.title.takeIf { it.isNotBlank() },
+                                durationSeconds = entry.duration
+                            )
+                            tagCache.putIfAbsent(entry.videoId, seed)
+                            tagCache.putIfAbsent(filePath, seed)
+                        }
                     }
                 }
-                Log.i(TAG, "Restored ${restoredIds.size} tracks from DB cache (no scan needed).")
+                Log.i(TAG, "Restored ${restoredIds.size} tracks from DB cache (fast path).")
+
+                // Signal immediately: DB cache is ready for Offline Home & playback lookups!
+                dbRestoreReady.complete(Unit)
+                _scanVersion.value++
+
+                // Background stale-file prune so cold launch doesn't block on 1,800+ File.exists() syscalls
+                var staleRemoved = 0
+                for (entry in dbEntries) {
+                    val filePath = entry.localFilePath
+                    if (filePath.isNotEmpty() && !File(filePath).exists()) {
+                        localAudioMap.remove(entry.videoId)
+                        pathToRestoredId.remove(filePath)
+                        restoredIds.remove(entry.videoId)
+                        dao.deleteByVideoId(entry.videoId)
+                        staleRemoved++
+                    }
+                }
+                if (staleRemoved > 0) {
+                    Log.i(TAG, "Pruned $staleRemoved stale entries in background.")
+                    _scanVersion.value++
+                }
 
                 // ── Phase 1b: Index user's local playlists from Room DB ────────────
                 try {
@@ -210,9 +287,6 @@ object LocalAudioMatcher {
                     Log.w(TAG, "Could not index Room playlists: ${e.message}")
                 }
 
-                // Signal: map is ready for playback lookups immediately
-                dbRestoreReady.complete(Unit)
-
                 val newlyFound = mutableMapOf<String, String>()
                 val musicDirs = linkedSetOf<File>()
                 val customDir = resolveOfflineDirectory(context)
@@ -239,14 +313,71 @@ object LocalAudioMatcher {
                     scanDirectory(dir, restoredIds, knownPaths, newlyFound)
                 }
 
-                // Persist newly found paths to DB
+                // Persist newly found paths to DB and refresh tags on Syncthing-modified files in parallel
+                val scanSemaphore = Semaphore(6)
+                var metadataUpdatedCount = 0
+                val existingDbEntries = runCatching { dao.getAll() }.getOrDefault(emptyList())
+                coroutineScope {
+                    val updateJobs = existingDbEntries.mapNotNull { dbEntry ->
+                        val file = File(dbEntry.localFilePath)
+                        if (!file.exists()) return@mapNotNull null
+                        val needsMetadataRefresh = dbEntry.fileSize != file.length() ||
+                            dbEntry.lastModifiedMs != file.lastModified() ||
+                            (dbEntry.videoId.startsWith("/") && (dbEntry.duration <= 0L || dbEntry.thumbnailUrl.isBlank()))
+                        if (!needsMetadataRefresh) return@mapNotNull null
+                        async(Dispatchers.IO) {
+                            scanSemaphore.withPermit {
+                                refreshCacheForFile(
+                                    dao = dao,
+                                    videoId = dbEntry.videoId,
+                                    file = file,
+                                    existingTitle = dbEntry.title,
+                                    existingUploader = dbEntry.uploader,
+                                    existingAlbum = dbEntry.album,
+                                    existingDuration = dbEntry.duration,
+                                    existingThumbnailUrl = dbEntry.thumbnailUrl,
+                                    context = context
+                                )
+                                metadataUpdatedCount++
+                            }
+                        }
+                    }
+                    updateJobs.awaitAll()
+                }
+
                 for ((videoId, path) in newlyFound) {
                     localAudioMap[videoId] = path
                     dao.upsertPath(videoId, path)
                 }
+                coroutineScope {
+                    newlyFound.entries.map { (videoId, path) ->
+                        async(Dispatchers.IO) {
+                            scanSemaphore.withPermit {
+                                val file = File(path)
+                                if (file.exists()) {
+                                    refreshCacheForFile(
+                                        dao = dao,
+                                        videoId = videoId,
+                                        file = file,
+                                        existingTitle = "",
+                                        existingUploader = "",
+                                        existingAlbum = "",
+                                        existingDuration = 0L,
+                                        existingThumbnailUrl = "",
+                                        context = context
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+
+                if (newlyFound.isNotEmpty() || metadataUpdatedCount > 0) {
+                    _scanVersion.value++
+                }
 
                 val total = localAudioMap.size
-                Log.i(TAG, "Scan complete. Total: $total tracks (${restoredIds.size} from DB, ${newlyFound.size} newly discovered).")
+                Log.i(TAG, "Scan complete. Total: $total tracks (${restoredIds.size} from DB, ${newlyFound.size} newly discovered, $metadataUpdatedCount refreshed).")
                 withContext(Dispatchers.Main) {
                     onComplete?.invoke(total)
                 }
@@ -260,6 +391,45 @@ object LocalAudioMatcher {
                 isIndexing = false
             }
         }
+    }
+
+    private suspend fun refreshCacheForFile(
+        dao: app.libre.db.dao.LocalAudioMetadataCacheDao,
+        videoId: String,
+        file: File,
+        existingTitle: String,
+        existingUploader: String,
+        existingAlbum: String,
+        existingDuration: Long = 0L,
+        existingThumbnailUrl: String = "",
+        context: Context? = null
+    ) {
+        val path = file.absolutePath
+        tagCache.remove(videoId)
+        tagCache.remove(path)
+        embeddedArtCache.remove(videoId)
+        embeddedArtCache.remove(path)
+        val parsed = extractTagsForPath(videoId, path)
+        tagCache[path] = parsed
+        val resolvedTitle = parsed.title?.takeIf { it.isNotBlank() } ?: existingTitle
+        val resolvedNormTitle = normalizeTitle(resolvedTitle)
+        if (resolvedNormTitle.isNotEmpty()) {
+            titleToPathMap[resolvedNormTitle] = path
+        }
+        var thumbUrl = existingThumbnailUrl
+        if (thumbUrl.isBlank() && videoId.startsWith("/") && context != null) {
+            thumbUrl = getEmbeddedArtUri(context, videoId).orEmpty()
+        }
+        dao.updateIncrementalMetadata(
+            videoId = videoId,
+            title = resolvedTitle,
+            uploader = parsed.artist?.takeIf { it.isNotBlank() } ?: existingUploader,
+            album = parsed.album?.takeIf { it.isNotBlank() } ?: existingAlbum,
+            fileSize = file.length(),
+            lastModifiedMs = file.lastModified(),
+            duration = if (parsed.durationSeconds > 0L) parsed.durationSeconds else existingDuration,
+            thumbnailUrl = thumbUrl
+        )
     }
 
     private fun scanMediaStore(
@@ -411,15 +581,15 @@ object LocalAudioMatcher {
     /** Extracts an 11-char YouTube ID or JioSaavn ID from a filename without extension. */
     fun extractVideoIdFromFilename(nameWithoutExt: String): String? {
         // [11-char-id] or (11-char-id) at end of filename
-        val bracketMatch = Regex("""[\[\(]([a-zA-Z0-9_-]{11})[\]\)]$""").find(nameWithoutExt)
+        val bracketMatch = FN_BRACKET_YT_REGEX.find(nameWithoutExt)
         if (bracketMatch != null) return bracketMatch.groupValues[1]
 
         // Hyphen or underscore or space followed by 11-char YouTube ID at end: "Song - dQw4w9WgXcQ"
-        val sepMatch = Regex("""(?:[\s_-]+)([a-zA-Z0-9_-]{11})$""").find(nameWithoutExt)
+        val sepMatch = FN_SEP_YT_REGEX.find(nameWithoutExt)
         if (sepMatch != null) return sepMatch.groupValues[1]
 
         // JioSaavn token in filename: [jsa_TOKEN] or [jsa:TOKEN] or [TOKEN]
-        val jsaBracket = Regex("""[\[\(](?:jsa[:_])?([a-zA-Z0-9_-]{6,35})[\]\)]$""").find(nameWithoutExt)
+        val jsaBracket = FN_JSA_BRACKET_REGEX.find(nameWithoutExt)
         if (jsaBracket != null && jsaBracket.groupValues[1].length != 11) {
             return "jsa:${jsaBracket.groupValues[1]}"
         }
@@ -430,11 +600,11 @@ object LocalAudioMatcher {
     /** Extracts YouTube or JioSaavn ID from text, comments, URLs, or ID3 frames. */
     fun extractIdFromText(text: String): String? {
         // 1. YouTube URL format (handles www., music., m., youtu.be, shorts/, live/, embed/, query params before v=)
-        val ytMatch = Regex("""(?:(?:https?://)?(?:www\.|music\.|m\.)?youtube\.com/(?:watch\?(?:[^\s"'>]*&)?v=|shorts/|v/|embed/|live/)|(?:https?://)?youtu\.be/)([a-zA-Z0-9_-]{11})""").find(text)
+        val ytMatch = TEXT_YT_URL_REGEX.find(text)
         if (ytMatch != null) return ytMatch.groupValues[1]
 
         // 2. JioSaavn Track, Album, Song, or PWA URL
-        val jsaMatch = Regex("""(?:jiosaavn\.com|saavn\.com)/(?:song/(?:[^/\s"'>]+/)?|s/song/[^/\s"'>]+/|album/[^/\s"'>]+/|pwa/[^/\s"'>]+/|featured/[^/\s"'>]+/)([A-Za-z0-9_-]{5,35})""").find(text)
+        val jsaMatch = TEXT_JSA_URL_REGEX.find(text)
         if (jsaMatch != null) return "jsa:${jsaMatch.groupValues[1]}"
 
         // 3. ID3 frame inspection (COMM, WXXX, WOAS, WOAF, WOAR, TURL, TXXX, purl)
@@ -442,9 +612,9 @@ object LocalAudioMatcher {
             val idx = text.indexOf(frame)
             if (idx != -1) {
                 val area = text.substring(idx, minOf(idx + 600, text.length))
-                val ytAreaMatch = Regex("""(?:(?:https?://)?(?:www\.|music\.|m\.)?youtube\.com/(?:watch\?(?:[^\s"'>]*&)?v=|shorts/|v/|embed/|live/)|(?:https?://)?youtu\.be/|\b)([a-zA-Z0-9_-]{11})\b""").find(area)
+                val ytAreaMatch = AREA_YT_REGEX.find(area)
                 if (ytAreaMatch != null) return ytAreaMatch.groupValues[1]
-                val jsaAreaMatch = Regex("""(?:jiosaavn\.com|saavn\.com)[^\s"'>]+/([A-Za-z0-9_-]{5,35})""").find(area)
+                val jsaAreaMatch = AREA_JSA_REGEX.find(area)
                 if (jsaAreaMatch != null) return "jsa:${jsaAreaMatch.groupValues[1]}"
             }
         }
@@ -560,9 +730,17 @@ object LocalAudioMatcher {
      * extracts the token and looks up `jsa:TOKEN` in the map.
      */
     suspend fun getLocalPathAsync(videoId: String): String? {
-        if (videoId.startsWith("/") && File(videoId).exists()) return videoId
-        dbRestoreReady.await()
-        val path = localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
+        if (videoId.startsWith("/")) {
+            return if (File(videoId).exists()) videoId else null
+        }
+        val immediate = resolveMappedPath(videoId)
+        if (immediate != null) return immediate
+        if (isIndexing && !dbRestoreReady.isCompleted) {
+            kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                dbRestoreReady.await()
+            }
+        }
+        val path = resolveMappedPath(videoId)
         Log.i(TAG, "getLocalPathAsync: asked for '$videoId', found: $path")
         return path
     }
@@ -570,7 +748,7 @@ object LocalAudioMatcher {
     /** Sync version — returns null if map not yet loaded. Use [getLocalPathAsync] in coroutines. */
     fun getLocalPath(videoId: String): String? {
         if (videoId.startsWith("/") && File(videoId).exists()) return videoId
-        return localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
+        return resolveMappedPath(videoId)
     }
 
     /**
@@ -605,19 +783,43 @@ object LocalAudioMatcher {
     }
 
     /**
-     * Extracts the JioSaavn token from a variety of videoId formats:
-     * - Full URL: `https://www.jiosaavn.com/song/track/TOKEN`
-     * - Internal ID: `jsa_song_PID_TOKEN` or `jsa_song_TOKEN`
-     * Returns the `jsa:TOKEN` key used internally in [localAudioMap], or null if not a JioSaavn ID.
+     * Extracts candidate `jsa:` lookup keys from a JioSaavn videoId or URL:
+     * - `jsa_song_PID_TOKEN` (including PIDs containing underscores) -> `["jsa:PID", "jsa:PID_TOKEN", "jsa:TOKEN"]`
+     * - `jsa_song_PID` -> `["jsa:PID"]`
+     * - Full URL `https://www.jiosaavn.com/song/track/TOKEN` -> `["jsa:TOKEN"]`
      */
-    private fun toJsaKey(videoId: String): String? {
+    private fun toJsaKeys(videoId: String): List<String> {
         if (videoId.startsWith("jsa_song_")) {
-            val parts = videoId.split("_")
-            return "jsa:${parts.last()}"
+            val rest = videoId.removePrefix("jsa_song_")
+            if (rest.isEmpty()) return emptyList()
+            val candidates = linkedSetOf<String>()
+            val lastUnderscore = rest.lastIndexOf('_')
+            if (lastUnderscore > 0) {
+                candidates.add("jsa:${rest.substring(0, lastUnderscore)}")
+            }
+            candidates.add("jsa:$rest")
+            if (lastUnderscore in 0 until rest.lastIndex) {
+                candidates.add("jsa:${rest.substring(lastUnderscore + 1)}")
+            }
+            return candidates.toList()
         }
-        if (!videoId.contains("jiosaavn.com")) return null
-        val token = videoId.substringAfterLast("/").substringBefore("?")
-        return if (token.isNotEmpty()) "jsa:$token" else null
+        if (videoId.contains("jiosaavn.com")) {
+            val token = videoId.substringAfterLast("/").substringBefore("?")
+            return if (token.isNotEmpty()) listOf("jsa:$token") else emptyList()
+        }
+        if (!videoId.startsWith("/") && !videoId.startsWith("jsa:") && videoId.length in 6..10 && !videoId.contains(" ")) {
+            return listOf("jsa:$videoId")
+        }
+        return emptyList()
+    }
+
+    private fun resolveMappedPath(videoId: String): String? {
+        if (videoId.isEmpty()) return null
+        localAudioMap[videoId]?.let { return it }
+        for (jsaKey in toJsaKeys(videoId)) {
+            localAudioMap[jsaKey]?.let { return it }
+        }
+        return null
     }
 
     /**
@@ -631,8 +833,20 @@ object LocalAudioMatcher {
     }
 
     /**
+     * Fast O(1) local path check safe to run on the main thread during RecyclerView scrolling.
+     * Strictly matches by [videoId] / URL / file path (never guesses by title).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun getLocalPathFast(videoId: String, title: String = "", artist: String = ""): String? {
+        if (videoId.isEmpty()) return null
+        resolveMappedPath(videoId)?.let { return it }
+        if (videoId.startsWith("/") && File(videoId).exists()) return videoId
+        return null
+    }
+
+    /**
      * Tries to find a local file matching [title] (and optionally [artist]) for songs
-     * that have no YouTube ID (e.g. JioSaavn songs, local songs, Shazam recognized tracks).
+     * that have no YouTube ID (e.g. JioSaavn songs, local songs).
      *
      * Multi-stage matching strategy:
      * 1. Direct exact hash map lookups on normalized title and artist-title combinations.
@@ -655,7 +869,7 @@ object LocalAudioMatcher {
             titleToPathMap["$artistNorm $normalizedQuery"]?.let { return it }
             titleToPathMap["$normalizedQuery $artistNorm"]?.let { return it }
 
-            val primaryArtist = artistNorm.split(Regex("""\b(feat|ft|with|and)\b|[,&]"""))
+            val primaryArtist = artistNorm.split(ARTIST_SPLIT_REGEX)
                 .firstOrNull()?.trim().orEmpty()
             if (primaryArtist.isNotEmpty() && primaryArtist != artistNorm) {
                 titleToPathMap["$primaryArtist $normalizedQuery"]?.let { return it }
@@ -737,63 +951,17 @@ object LocalAudioMatcher {
         return if (bestScore >= 0.6) bestMatchPath else null
     }
 
-    private val STOPWORDS = hashSetOf(
-        "the", "a", "an", "and", "or", "of", "in", "on", "at", "to", "for", "with",
-        "by", "from", "feat", "ft", "featuring", "official", "audio", "video", "music",
-        "remix", "version", "original", "edit", "mix", "soundtrack", "ost",
-        "topic", "channel", "subject"
-    )
+    fun extractSignificantTokens(text: String): Set<String> =
+        LocalSearchText.extractSignificantTokens(text)
 
-    fun extractSignificantTokens(text: String): Set<String> {
-        val tokens = text.split(" ")
-            .map { it.trim() }
-            .filter { it.length >= 2 }
-        val filtered = tokens.filterNot { it in STOPWORDS }
-        return (if (filtered.isNotEmpty()) filtered else tokens).toSet()
-    }
+    fun areTokensFuzzyEqual(t1: String, t2: String): Boolean =
+        LocalSearchText.areTokensFuzzyEqual(t1, t2)
 
-    private fun collapseDuplicateChars(text: String): String {
-        return text.replace(Regex("""([a-z])\1+"""), "$1")
-    }
+    fun countMatchedTokens(tokensA: Set<String>, tokensB: Set<String>): Int =
+        LocalSearchText.countMatchedTokens(tokensA, tokensB)
 
-    private fun levenshteinDistance(s1: String, s2: String): Int {
-        val dp = IntArray(s2.length + 1) { it }
-        for (i in 1..s1.length) {
-            var prev = dp[0]
-            dp[0] = i
-            for (j in 1..s2.length) {
-                val temp = dp[j]
-                dp[j] = if (s1[i - 1] == s2[j - 1]) prev else minOf(prev, dp[j], dp[j - 1]) + 1
-                prev = temp
-            }
-        }
-        return dp[s2.length]
-    }
-
-    fun areTokensFuzzyEqual(t1: String, t2: String): Boolean {
-        if (t1 == t2) return true
-        val c1 = collapseDuplicateChars(t1).replace("thth", "th").replace("chch", "ch").replace("shsh", "sh")
-        val c2 = collapseDuplicateChars(t2).replace("thth", "th").replace("chch", "ch").replace("shsh", "sh")
-        if (c1 == c2) return true
-        val minLen = minOf(t1.length, t2.length)
-        if (minLen >= 4 && kotlin.math.abs(t1.length - t2.length) <= 1 && levenshteinDistance(t1, t2) <= 1) {
-            return true
-        }
-        if (minLen >= 5 && kotlin.math.abs(t1.length - t2.length) <= 2 && levenshteinDistance(t1, t2) <= 2) {
-            return true
-        }
-        return false
-    }
-
-    fun countMatchedTokens(tokensA: Set<String>, tokensB: Set<String>): Int {
-        return tokensA.count { a -> tokensB.any { b -> areTokensFuzzyEqual(a, b) } }
-    }
-
-    private fun areTokensCompatible(artistA: String, artistB: String): Boolean {
-        val tokensA = extractSignificantTokens(artistA)
-        val tokensB = extractSignificantTokens(artistB)
-        return tokensA.any { a -> tokensB.any { b -> areTokensFuzzyEqual(a, b) } }
-    }
+    private fun areTokensCompatible(artistA: String, artistB: String): Boolean =
+        LocalSearchText.areTokensCompatible(artistA, artistB)
 
     /**
      * Ensures that local DB restoration has loaded into memory.
@@ -952,29 +1120,35 @@ object LocalAudioMatcher {
      * - Remove special characters, keep alphanumerics and spaces
      * - Collapse whitespace
      */
-    fun normalizeTitle(raw: String): String {
-        return raw
-            .lowercase(Locale.US)
-            .replace(Regex("""^\d+[\s._-]+"""), "")     // remove leading track numbers "01 - ", "02. "
-            .replace(Regex("""\[.*?\]"""), "")         // remove [year], [id], [320kbps]
-            .replace(Regex("""\(feat\.?.*?\)"""), "")   // remove (feat. X)
-            .replace(Regex("""\(ft\.?.*?\)"""), "")
-            .replace(Regex("""\(with.*?\)"""), "")
-            .replace(Regex("""\(prod\.?.*?\)"""), "")
-            .replace(Regex("""(?i)\(from\s+.*?\)|\[from\s+.*?\]|\bfrom\s+["'].*?["']"""), " ") // (From Movie)
-            .replace(Regex("""\.(?:com|org|net|dev|in|io|co|me|cc|info)\b"""), " ")
-            .replace(Regex("""\b(masstamilan|starmusiq|sensongs|isaimini|tamiltunes|128kbps|320kbps|official|audio|video|lyric|lyrics)\b"""), " ")
-            .replace(Regex("""[^a-z0-9 ]"""), " ")      // keep only alphanumeric + space
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-    }
+    fun normalizeTitle(raw: String): String =
+        LocalSearchText.normalizeTitle(raw)
+
+    /**
+     * Folds transliteration & doubled-vowel variants (e.g. "Thaandavam" -> "tandavam",
+     * "thandavam" -> "tandavam") for spelling-tolerant search filtering.
+     */
+    fun foldSearchText(raw: String): String =
+        LocalSearchText.foldSearchText(raw)
+
+    /**
+     * Checks whether [haystack] contains all terms in [query], either directly or under
+     * transliteration folding ([foldSearchText]).
+     */
+    fun matchesFoldedQuery(haystack: String, query: String): Boolean =
+        LocalSearchText.matchesFoldedQuery(haystack, query)
 
 
     /** Returns cached DB metadata for a videoId (fast, no network). */
     suspend fun getCachedMetadata(videoId: String): LocalAudioMetadataCache? {
         return try {
             val dao = DatabaseHolder.Database.localAudioMetadataCacheDao()
-            val cached = dao.getByVideoId(videoId) ?: toJsaKey(videoId)?.let { dao.getByVideoId(it) }
+            var cached = dao.getByVideoId(videoId)
+            if (cached == null) {
+                for (jsaKey in toJsaKeys(videoId)) {
+                    cached = dao.getByVideoId(jsaKey)
+                    if (cached != null) break
+                }
+            }
             Log.i(TAG, "getCachedMetadata: asked for '$videoId', found: ${cached?.videoId}")
             cached
         } catch (e: Exception) {
@@ -992,7 +1166,7 @@ object LocalAudioMatcher {
         val path = if (videoIdOrPath.startsWith("/") || videoIdOrPath.contains("\\") || java.io.File(videoIdOrPath).exists()) {
             videoIdOrPath
         } else {
-            localAudioMap[videoIdOrPath] ?: toJsaKey(videoIdOrPath)?.let { localAudioMap[it] } ?: return null
+            resolveMappedPath(videoIdOrPath) ?: return null
         }
 
         val art = try {
@@ -1014,17 +1188,26 @@ object LocalAudioMatcher {
      * Returns a file:// URI pointing to cached extracted artwork to avoid large Binder transactions.
      */
     fun getEmbeddedArtUri(context: android.content.Context, videoIdOrPath: String): String? {
-        val artBytes = getEmbeddedArt(videoIdOrPath) ?: return null
-        val safeName = videoIdOrPath.replace(Regex("""[^a-zA-Z0-9_-]"""), "_").takeLast(30)
+        val safeName = videoIdOrPath.replace(SAFE_ART_NAME_REGEX, "_").takeLast(30)
         return try {
             val artFile = java.io.File(context.cacheDir, "art_$safeName.jpg")
-            if (!artFile.exists() || artFile.length() == 0L) {
-                artFile.writeBytes(artBytes)
+            if (artFile.exists() && artFile.length() > 0L) {
+                return artFile.toURI().toString()
             }
+            val artBytes = getEmbeddedArt(videoIdOrPath) ?: return null
+            artFile.writeBytes(artBytes)
             artFile.toURI().toString()
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** Returns an already-cached embedded art file:// URI without performing disk decode I/O. */
+    fun getCachedEmbeddedArtUri(context: android.content.Context?, videoIdOrPath: String): String? {
+        if (context == null) return null
+        val safeName = videoIdOrPath.replace(SAFE_ART_NAME_REGEX, "_").takeLast(30)
+        val artFile = java.io.File(context.cacheDir, "art_$safeName.jpg")
+        return if (artFile.exists() && artFile.length() > 0L) artFile.toURI().toString() else null
     }
 
     data class LocalAudioTags(
@@ -1034,33 +1217,42 @@ object LocalAudioMatcher {
         val trackNumber: Int? = null,
         val albumArtist: String? = null,
         val genre: String? = null,
-        val title: String? = null
+        val title: String? = null,
+        val durationSeconds: Long = 0L
     )
 
     val tagCache = ConcurrentHashMap<String, LocalAudioTags>()
 
-    fun normalizeArtistString(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        return raw
-            .split(Regex("""\\+|\s*,\s*"""))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString(", ")
-            .takeIf { it.isNotBlank() }
-    }
+    /**
+     * Splits a multi-artist credit string (comma, semicolon, slash, backslash, null-byte,
+     * `&`, `feat.` / `ft.`) into clean individual artist names.
+     */
+    fun splitArtists(raw: String?): List<String> =
+        LocalArtistFormatter.splitArtists(raw)
+
+    /** Returns a canonical punctuation/whitespace-folded key for matching artist variants like "A.M. Rajah" == "A. M. Rajah". */
+    fun canonicalArtistKey(artist: String): String =
+        LocalArtistFormatter.canonicalArtistKey(artist)
+
+    /** Picks the cleaner human-readable variant between two equivalent artist names (prefers spaced initials over unspaced/lowercase). */
+    fun pickCanonicalArtistName(currentBest: String, candidate: String): String =
+        LocalArtistFormatter.pickCanonicalArtistName(currentBest, candidate)
+
+    /**
+     * Extracts deduplicated individual artists across one or more credit fields
+     * (`artist`, `uploaderName`, `albumArtist`).
+     */
+    fun extractUniqueArtists(vararg rawCredits: String?): List<String> =
+        LocalArtistFormatter.extractUniqueArtists(*rawCredits)
+
+    fun normalizeArtistString(raw: String?): String? =
+        LocalArtistFormatter.normalizeArtistString(raw)
 
     /**
      * Formats a song title with a 2-digit track number prefix (e.g. "02. Song Title").
      */
-    fun formatTitleWithTrackNumber(title: String, trackNumber: Int?): String {
-        if (trackNumber == null || trackNumber <= 0) return title
-        val cleanTitle = title.trim()
-        if (Regex("""^\d{1,3}[\s.\-_]""").containsMatchIn(cleanTitle)) {
-            return cleanTitle
-        }
-        val prefix = String.format(Locale.US, "%02d. ", trackNumber)
-        return "$prefix$cleanTitle"
-    }
+    fun formatTitleWithTrackNumber(title: String, trackNumber: Int?): String =
+        LocalArtistFormatter.formatTitleWithTrackNumber(title, trackNumber)
 
     private val EMPTY_TAGS = LocalAudioTags(null, null, null, null, null, null, null)
 
@@ -1077,7 +1269,7 @@ object LocalAudioMatcher {
                 val rawDate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
                     ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
                 val year = rawDate?.let {
-                    Regex("""\b(19\d\d|20\d\d)\b""").find(it)?.value ?: it.take(4)
+                    YEAR_EXTRACT_REGEX.find(it)?.value ?: it.take(4)
                 }?.takeIf { it.isNotBlank() }
                 val rawTrackStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
                 val trackNumber = rawTrackStr?.substringBefore("/")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
@@ -1089,8 +1281,10 @@ object LocalAudioMatcher {
                 }
                 val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()
                     ?.takeIf { it.isNotBlank() }
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
 
-                LocalAudioTags(artist, album, year, trackNumber, albumArtist, genre, title)
+                LocalAudioTags(artist, album, year, trackNumber, albumArtist, genre, title, durationMs / 1000L)
             }
         } catch (_: Exception) {
             val binaryGenre = extractGenreFromBinary(path)
@@ -1143,8 +1337,7 @@ object LocalAudioMatcher {
 
     private fun resolvePath(videoId: String, title: String? = null): String? {
         if (videoId.isNotEmpty()) {
-            val direct = localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
-            if (direct != null) return direct
+            resolveMappedPath(videoId)?.let { return it }
         }
         if (!title.isNullOrBlank()) {
             val norm = normalizeTitle(title)
@@ -1223,41 +1416,89 @@ object LocalAudioMatcher {
         getTags(videoId, title)?.genre
 
     /**
-     * Aggregates all indexed offline songs into [StreamItem] objects instantly without blocking disk I/O.
+     * Aggregates all indexed offline songs into [StreamItem] objects sorted A–Z.
      */
-    suspend fun getAllOfflineStreamItems(): List<StreamItem> = withContext(Dispatchers.IO) {
-        val dao = DatabaseHolder.Database.localAudioMetadataCacheDao()
+    suspend fun getAllOfflineStreamItems(): List<StreamItem> =
+        loadOfflineStreamItems(sortByRecent = false)
+
+    /**
+     * Returns recently added/modified local tracks sorted newest-first by file modification timestamp.
+     */
+    suspend fun getRecentlyAddedOfflineItems(limit: Int = Int.MAX_VALUE): List<StreamItem> =
+        loadOfflineStreamItems(sortByRecent = true).let { list ->
+            if (limit < list.size) list.take(limit) else list
+        }
+
+    /**
+     * Returns the set of normalized IDs belonging to any curated playlist in Room DB.
+     */
+    suspend fun getCuratedPlaylistTrackIds(): Set<String> = withContext(Dispatchers.IO) {
+        try {
+            DatabaseHolder.Database.localPlaylistsDao().getAllPlaylistItems()
+                .mapTo(HashSet()) { it.videoId }
+        } catch (_: Exception) {
+            HashSet(playlistTracksMap.values)
+        }
+    }
+
+    /**
+     * Returns a map of videoId -> file modification epoch ms for recent sorting.
+     */
+    suspend fun getOfflineModifiedTimestamps(): Map<String, Long> = withContext(Dispatchers.IO) {
+        val map = HashMap<String, Long>(localAudioMap.size)
         val dbEntries = try {
-            dao.getAll()
+            DatabaseHolder.Database.localAudioMetadataCacheDao().getAll()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for (entry in dbEntries) {
+            map[entry.videoId] = maxOf(entry.lastModifiedMs, entry.cachedAtMs)
+        }
+        for ((vid, path) in localAudioMap) {
+            if (vid !in map) {
+                val f = File(path)
+                if (f.exists()) map[vid] = f.lastModified()
+            }
+        }
+        map
+    }
+
+    private suspend fun loadOfflineStreamItems(sortByRecent: Boolean): List<StreamItem> = withContext(Dispatchers.IO) {
+        val dbEntries = try {
+            DatabaseHolder.Database.localAudioMetadataCacheDao().getAll()
         } catch (e: Exception) {
             emptyList()
         }
-        val items = mutableListOf<StreamItem>()
+        val itemsWithTime = mutableListOf<Pair<StreamItem, Long>>()
         val seenPaths = HashSet<String>()
 
+        val appContext = runCatching { LibreApp.instance }.getOrNull()
+
         for (entry in dbEntries) {
-            val file = File(entry.localFilePath)
-            if (!file.exists()) continue
             seenPaths.add(entry.localFilePath)
             val tags = tagCache[entry.localFilePath] ?: tagCache[entry.videoId]
-            val title = entry.title.takeIf { it.isNotBlank() } ?: tags?.title ?: file.nameWithoutExtension
+            val fallbackName = entry.localFilePath.substringAfterLast('/').substringBeforeLast('.')
+            val title = entry.title.takeIf { it.isNotBlank() } ?: tags?.title ?: fallbackName
             val artist = entry.uploader.takeIf { it.isNotBlank() } ?: tags?.artist ?: "Local Audio"
-            val thumb = if (entry.thumbnailUrl.isNotBlank()) {
-                entry.thumbnailUrl
-            } else if (entry.videoId.length == 11 && !entry.videoId.startsWith("/")) {
-                "https://i.ytimg.com/vi/${entry.videoId}/hqdefault.jpg"
-            } else {
-                ""
+            val thumb = when {
+                entry.thumbnailUrl.isNotBlank() -> entry.thumbnailUrl
+                entry.videoId.length == 11 && !entry.videoId.startsWith("/") ->
+                    "https://i.ytimg.com/vi/${entry.videoId}/hqdefault.jpg"
+                else -> getCachedEmbeddedArtUri(appContext, entry.videoId).orEmpty()
             }
-            items.add(
+            val album = entry.album.takeIf { it.isNotBlank() } ?: tags?.album
+            val durationSec = if (entry.duration > 0) entry.duration else tags?.durationSeconds?.takeIf { it > 0 }
+            val modTime = maxOf(entry.lastModifiedMs, entry.cachedAtMs)
+            itemsWithTime.add(
                 StreamItem(
                     url = entry.videoId,
                     title = title,
                     uploaderName = artist,
+                    albumName = album,
                     thumbnail = thumb,
-                    duration = if (entry.duration > 0) entry.duration else null,
+                    duration = durationSec,
                     source = "offline"
-                )
+                ) to modTime
             )
         }
 
@@ -1272,20 +1513,57 @@ object LocalAudioMatcher {
                 val thumb = if (vid.length == 11 && !vid.startsWith("/")) {
                     "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
                 } else {
-                    ""
+                    getCachedEmbeddedArtUri(appContext, vid).orEmpty()
                 }
-                items.add(
+                itemsWithTime.add(
                     StreamItem(
                         url = vid,
                         title = title,
                         uploaderName = artist,
+                        albumName = tags?.album,
                         thumbnail = thumb,
+                        duration = tags?.durationSeconds?.takeIf { it > 0 },
                         source = "offline"
-                    )
+                    ) to file.lastModified()
                 )
             }
         }
 
-        items.sortedBy { it.title?.lowercase(Locale.ROOT).orEmpty() }
+        if (sortByRecent) {
+            itemsWithTime.sortedByDescending { it.second }.map { it.first }
+        } else {
+            itemsWithTime.map { it.first }.sortedBy { it.title?.lowercase(Locale.ROOT).orEmpty() }
+        }
+    }
+
+    /**
+     * Searches all indexed offline tracks (including strictly local files without YouTube/JioSaavn IDs)
+     * across title, artist, album, and file path using [matchesFoldedQuery].
+     */
+    suspend fun searchLocalTracks(query: String, limit: Int = 60): List<ContentItem> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+        val offlineItems = getAllOfflineStreamItems()
+        offlineItems.asSequence()
+            .filter { item ->
+                val url = item.url.orEmpty()
+                val path = localAudioMap[url] ?: url
+                val haystack = "${item.title.orEmpty()} ${item.uploaderName.orEmpty()} ${item.albumName.orEmpty()} $path"
+                matchesFoldedQuery(haystack, q)
+            }
+            .take(limit)
+            .map { stream ->
+                ContentItem(
+                    url = stream.url.orEmpty(),
+                    type = StreamItem.TYPE_STREAM,
+                    title = stream.title.orEmpty(),
+                    thumbnail = stream.thumbnail.orEmpty(),
+                    uploaderName = stream.uploaderName,
+                    albumName = stream.albumName,
+                    duration = stream.duration ?: -1L,
+                    source = "offline"
+                )
+            }
+            .toList()
     }
 }

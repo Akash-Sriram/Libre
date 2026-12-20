@@ -104,4 +104,29 @@ class PlayingQueueTest {
         assertTrue(PlayingQueue.isEmpty())
         assertNull(PlayingQueue.getCurrent())
     }
+
+    @Test
+    fun smartShuffleList_spacesArtistsAndScalesFastOnLargeLibrary() {
+        val tracks = (0 until 5_000).map { i ->
+            StreamItem(
+                url = "/music/track_$i.mp3",
+                title = "Track $i",
+                uploaderName = "Artist ${i % 250}",
+                duration = 180L
+            )
+        }
+
+        val startNs = System.nanoTime()
+        val shuffled = PlayingQueue.smartShuffleList(tracks)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertEquals(tracks.size, shuffled.size)
+        assertEquals(tracks.map { it.url }.toSet(), shuffled.map { it.url }.toSet())
+        // Verify consecutive tracks do not cluster the same artist when 250 balanced buckets exist
+        val consecutiveSameArtist = shuffled.zipWithNext().count { (a, b) ->
+            a.uploaderName == b.uploaderName
+        }
+        assertEquals(0, consecutiveSameArtist)
+        assertTrue("Expected smartShuffleList(5000) < 500ms, took ${elapsedMs}ms", elapsedMs < 500L)
+    }
 }

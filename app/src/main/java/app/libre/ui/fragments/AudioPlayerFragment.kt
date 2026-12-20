@@ -103,6 +103,8 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     // Reset each time metadata changes (new track) so queued videos are re-evaluated.
     private var autoSwitchChecked: Boolean = false
     private var playerController: MediaController? = null
+    private var pendingVideoId: String? = null
+    private var lastLoadedArtworkUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,13 +120,16 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             OnlinePlayerService::class.java,
         ) {
             if (_binding == null) {
-                it.sendCustomCommand(AbstractPlayerService.stopServiceCommand, Bundle.EMPTY)
                 it.release()
                 return@startMediaService
             }
 
             playerController = it
             handleServiceConnection()
+            pendingVideoId?.let { queuedId ->
+                pendingVideoId = null
+                it.navigateVideo(queuedId)
+            }
         }
     }
 
@@ -197,8 +202,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         }
 
         updateVideoModeButtonState()
+        updateStreamInfo(androidx.media3.common.MediaMetadata.EMPTY)
 
-        viewModel.systemBarInsets.observe(viewLifecycleOwner) { insets ->
+        val updateMiniBottomMargin = {
+            val insets = viewModel.systemBarInsets.value
+            val bottomOffset = maxOf(insets?.bottom ?: 0, viewModel.bottomNavOffsetPx.value ?: 0)
             if (insets != null) {
                 binding.audioPlayerContent.setPadding(
                     0,
@@ -206,19 +214,21 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     0,
                     insets.bottom + 8f.dpToPx()
                 )
-                try {
-                    val endConstraintSet = binding.playerMotionLayout.getConstraintSet(R.id.end)
-                    endConstraintSet?.setMargin(
-                        R.id.audio_player_container,
-                        androidx.constraintlayout.widget.ConstraintSet.BOTTOM,
-                        10f.dpToPx() + insets.bottom
-                    )
-                    binding.playerMotionLayout.updateState(R.id.end, endConstraintSet)
-                } catch (e: Exception) {
-                    android.util.Log.e("AudioPlayerFragment", "Error updating mini player margin", e)
-                }
+            }
+            try {
+                val endConstraintSet = binding.playerMotionLayout.getConstraintSet(R.id.end)
+                endConstraintSet?.setMargin(
+                    R.id.audio_player_container,
+                    androidx.constraintlayout.widget.ConstraintSet.BOTTOM,
+                    10f.dpToPx() + bottomOffset
+                )
+                binding.playerMotionLayout.updateState(R.id.end, endConstraintSet)
+            } catch (e: Exception) {
+                android.util.Log.e("AudioPlayerFragment", "Error updating mini player margin", e)
             }
         }
+        viewModel.systemBarInsets.observe(viewLifecycleOwner) { updateMiniBottomMargin() }
+        viewModel.bottomNavOffsetPx.observe(viewLifecycleOwner) { updateMiniBottomMargin() }
 
         childFragmentManager.setFragmentResultListener(
             ChaptersBottomSheet.SEEK_TO_POSITION_REQUEST_KEY,
@@ -247,13 +257,14 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             }
         }
 
+        attachHorizontalSkipGesture(binding.thumbnail)
+        attachHorizontalSkipGesture(binding.miniPlayerControls)
+
         binding.shuffleBTN.setOnClickListener {
             it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-            val currentIndex = PlayingQueue.currentIndex()
-            val start = currentIndex + 1
-            val count = PlayingQueue.size() - start
-            if (count > 0) {
-                PlayingQueue.shuffleUpcoming()
+            if (PlayingQueue.size() > 1) {
+                PlayingQueue.toggleShuffle()
+                updateShuffleButtonState()
                 it.animate().rotationBy(360f).setDuration(400).start()
             }
         }
@@ -285,6 +296,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.miniPlayerNext.addSpringTouchFeedback()
 
         updateRepeatButtonState()
+        updateShuffleButtonState()
 
         binding.thumbnail.setOnLongClickListener {
             showMoreOptionsSheet()
@@ -316,9 +328,50 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     private fun updateVideoModeButtonState() {
         val currentId = PlayingQueue.getCurrent()?.url?.toID()
         val isJioSaavn = JioSaavnHelper.isJioSaavn(currentId, isOffline)
+        val hideVideoButton = isOffline || isJioSaavn
         _binding?.openVideo?.apply {
-            isEnabled = !isJioSaavn
-            alpha = if (isJioSaavn) 0.38f else 1.0f
+            isVisible = !hideVideoButton
+            isEnabled = !hideVideoButton
+        }
+        _binding?.rewindBTN?.isVisible = true
+        _binding?.forwardBTN?.isVisible = true
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachHorizontalSkipGesture(targetView: View) {
+        val detector = android.view.GestureDetector(
+            targetView.context,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onFling(
+                    e1: android.view.MotionEvent?,
+                    e2: android.view.MotionEvent,
+                    velocityX: Float,
+                    velocityY: Float
+                ): Boolean {
+                    val startX = e1?.x ?: return false
+                    val dx = e2.x - startX
+                    val dy = e2.y - (e1.y)
+                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy) &&
+                        kotlin.math.abs(dx) > 90f &&
+                        kotlin.math.abs(velocityX) > 200f
+                    ) {
+                        targetView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (dx < 0) {
+                            val nextId = PlayingQueue.getNext()
+                            if (nextId != null) playNextVideo(nextId) else playerController?.seekToNextMediaItem()
+                        } else {
+                            val prevId = PlayingQueue.getPrev()
+                            if (prevId != null) playNextVideo(prevId) else playerController?.seekToPreviousMediaItem()
+                        }
+                        return true
+                    }
+                    return false
+                }
+            }
+        )
+        targetView.setOnTouchListener { _, event ->
+            detector.onTouchEvent(event)
+            false
         }
     }
 
@@ -347,13 +400,28 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.repeatBTN.contentDescription = getString(contentDescRes)
     }
 
-    fun switchToVideoMode(videoId: String) {
+    private fun updateShuffleButtonState() {
+        val binding = _binding ?: return
+        val context = binding.root.context
+        val tintColor = if (PlayingQueue.isShuffled) {
+            ThemeHelper.getThemeColor(context, androidx.appcompat.R.attr.colorPrimary)
+        } else {
+            ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant)
+        }
+        binding.shuffleBTN.setIconTint(android.content.res.ColorStateList.valueOf(tintColor))
+    }
+
+    fun switchToVideoMode(videoId: String, timestampOverride: Long? = null) {
         if (JioSaavnHelper.isJioSaavn(videoId, isOffline)) return
-        val currentPos = playerController?.currentPosition ?: 0L
+        val hasConnectedController = playerController?.isConnected == true
+        val targetTimestamp = timestampOverride ?: (playerController?.currentPosition ?: 0L)
         playerController?.sendCustomCommand(
             AbstractPlayerService.runPlayerActionCommand,
             Bundle().apply {
                 putBoolean(PlayerCommand.TOGGLE_AUDIO_ONLY_MODE.name, false)
+                if (timestampOverride != null) {
+                    putBoolean(IntentData.alreadyStarted, true)
+                }
             }
         )
 
@@ -368,10 +436,10 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             playerData = PlayerData(
                 videoId = videoId,
                 isOffline = isOffline,
-                timestamp = currentPos,
+                timestamp = targetTimestamp,
                 forceVideo = true
             ),
-            alreadyStarted = true
+            alreadyStarted = hasConnectedController
         )
     }
 
@@ -379,6 +447,8 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         viewModel.isMiniPlayerVisible.value = false
 
         if (stopPlayer) {
+            context?.let { app.libre.helpers.QueuePersistenceHelper.clearState(it) }
+            PlayingQueue.clear()
             playerController?.sendCustomCommand(
                 AbstractPlayerService.stopServiceCommand,
                 Bundle.EMPTY
@@ -392,13 +462,50 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         // Guard against fragment being detached before the swipe animation callback fires.
         if (!isAdded || isRemoving || isStateSaved) return
-        requireActivity().supportFragmentManager.commit {
+        requireActivity().supportFragmentManager.commit(allowStateLoss = true) {
             remove(this@AudioPlayerFragment)
         }
     }
 
     fun playNextVideo(videoId: String) {
-        playerController?.navigateVideo(videoId)
+        val controller = playerController
+        if (controller != null && controller.isConnected) {
+            pendingVideoId = null
+            controller.navigateVideo(videoId)
+        } else {
+            pendingVideoId = videoId
+        }
+    }
+
+    /**
+     * Navigates to [videoId] on the active controller when connected.
+     * Returns false if the controller is not yet bound so the caller can start a fresh session.
+     */
+    fun refreshFromQueue() {
+        lastLoadedArtworkUri = null
+        updateStreamInfo(androidx.media3.common.MediaMetadata.EMPTY)
+    }
+
+    fun playNextVideoIfReady(videoId: String): Boolean {
+        val controller = playerController ?: return false
+        if (!controller.isConnected) return false
+        pendingVideoId = null
+        controller.navigateVideo(videoId)
+        return true
+    }
+
+    /**
+     * Expands the audio player and host container from the minimized mini-player state.
+     */
+    fun expandFromMini() {
+        val b = _binding ?: return
+        b.audioPlayerContainer.isClickable = true
+        b.playerMotionLayout.setTransition(R.id.start, R.id.end)
+        b.playerMotionLayout.transitionToStart()
+        baseActivity.setPlayerContainerProgress(0f)
+        baseActivity.maximizePlayerContainerLayout()
+        commonPlayerViewModel.updateExpansionState(app.libre.ui.models.PlayerExpansionState.Expanded)
+        updateBackCallbackPriority()
     }
 
     override fun isPlayerExpanded(): Boolean {
@@ -522,6 +629,25 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         binding.albumAndYear.text = albumYearText
         binding.albumAndYear.isVisible = albumYearText.isNotBlank()
+
+        val activeId = currentVideoId.toID()
+        val hasLocalCopy = activeId.startsWith("/") ||
+            app.libre.helpers.LocalAudioMatcher.getLocalPath(activeId) != null
+        val sourceLabel = when {
+            hasLocalCopy -> getString(R.string.source_offline_label)
+            JioSaavnHelper.isJioSaavn(activeId, false) -> getString(R.string.source_jiosaavn_label)
+            PlayingQueue.getCurrent()?.source == "ytm" -> getString(R.string.source_ytm_label)
+            activeId.isNotBlank() -> getString(R.string.source_youtube_label)
+            else -> ""
+        }
+        binding.playbackSourceBadge.text = sourceLabel
+        binding.playbackSourceBadge.isVisible = sourceLabel.isNotBlank()
+        val sourceTint = if (hasLocalCopy) {
+            ThemeHelper.getThemeColor(requireContext(), androidx.appcompat.R.attr.colorPrimary)
+        } else {
+            ThemeHelper.getThemeColor(requireContext(), com.google.android.material.R.attr.colorOnSurfaceVariant)
+        }
+        binding.playbackSourceBadge.setTextColor(sourceTint)
         binding.albumAndYear.setOnClickListener {
             val currentItem = PlayingQueue.getCurrent() ?: return@setOnClickListener
             val candidateAlbumId = currentItem.albumId
@@ -574,13 +700,29 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         val currentQueueItem = PlayingQueue.getCurrent()
         val currentId = currentQueueItem?.url?.toID()
-        val localArtUri = if (currentId != null) app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(requireContext(), currentId)?.toUri() else null
+        val cachedLocalArtUri = if (currentId != null) {
+            app.libre.helpers.LocalAudioMatcher.getCachedEmbeddedArtUri(requireContext(), currentId)?.toUri()
+        } else {
+            null
+        }
         val isAlbumPlaylist = currentQueueItem?.albumName?.isNotBlank() == true && (currentQueueItem.albumId?.startsWith("OLAK") == true || currentQueueItem.albumId?.startsWith("MPRE") == true || currentQueueItem.albumId?.startsWith("jsa_album_") == true)
-        val preferredArtwork = localArtUri 
+        val preferredArtwork = cachedLocalArtUri
             ?: (if (isAlbumPlaylist) currentQueueItem.thumbnail?.takeIf { it.isNotBlank() }?.toUri() else null)
             ?: metadata.artworkUri
             ?: currentQueueItem?.thumbnail?.takeIf { it.isNotBlank() }?.toUri()
         preferredArtwork?.let { updateThumbnailAsync(it) }
+        if (cachedLocalArtUri == null && currentId != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val extracted = app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(requireContext(), currentId)?.toUri()
+                if (extracted != null && extracted != lastLoadedArtworkUri) {
+                    withContext(Dispatchers.Main) {
+                        if (_binding != null && PlayingQueue.getCurrent()?.url?.toID() == currentId) {
+                            updateThumbnailAsync(extracted)
+                        }
+                    }
+                }
+            }
+        }
 
         if (noAutoVideoSwitch || isOffline) {
             autoSwitchChecked = true  // no auto-switching in these modes — suppress STATE_READY retries
@@ -634,15 +776,23 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     }
 
     private fun updateThumbnailAsync(thumbnailUri: Uri) {
-        binding.progress.isVisible = true
-        binding.thumbnail.isGone = true
+        if (thumbnailUri == lastLoadedArtworkUri && binding.thumbnail.drawable != null) {
+            binding.progress.isGone = true
+            return
+        }
+        lastLoadedArtworkUri = thumbnailUri
+        if (binding.thumbnail.drawable == null) {
+            binding.progress.isVisible = true
+        }
         binding.thumbnail.setColorFilter(Color.TRANSPARENT)
 
         lifecycleScope.launch {
             val binding = _binding ?: return@launch
             val bitmap = ImageHelper.getImage(requireContext(), thumbnailUri)
-            binding.thumbnail.setImageBitmap(bitmap)
-            binding.miniPlayerThumbnail.setImageBitmap(bitmap)
+            if (bitmap != null) {
+                binding.thumbnail.setImageBitmap(bitmap)
+                binding.miniPlayerThumbnail.setImageBitmap(bitmap)
+            }
             binding.thumbnail.isVisible = true
             binding.progress.isGone = true
 
@@ -708,6 +858,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         val duration = playerController?.duration?.takeIf { it > 0 } ?: let {
             // if there's no duration available, clear everything
             binding.timeBar.value = 0f
+            binding.miniPlayerProgress.progress = 0
             binding.duration.text = ""
             binding.currentPosition.text = ""
             handler.postDelayed(this::updateSeekBar, 100)
@@ -720,6 +871,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.currentPosition.text = DateUtils.formatElapsedTime(
             (currentPosition / 1000).toLong()
         )
+
+        val durationSec = (duration / 1000).toInt().coerceAtLeast(1)
+        val posSec = (currentPosition / 1000).toInt().coerceIn(0, durationSec)
+        binding.miniPlayerProgress.max = durationSec
+        binding.miniPlayerProgress.progress = posSec
 
         // update the time bar current value and maximum value
         binding.timeBar.valueTo = (duration / 1000).toFloat()
@@ -768,8 +924,13 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     }
                 chaptersModel.chaptersLiveData.value = chapters
 
+                val metaVideoId = mediaMetadata.extras?.getString(IntentData.videoId)?.toID()
+                if (!metaVideoId.isNullOrBlank() && PlayingQueue.getCurrent()?.url?.toID() != metaVideoId) {
+                    PlayingQueue.getItem(metaVideoId)?.let { PlayingQueue.updateCurrent(it) }
+                }
+
                 val currentVideo = PlayingQueue.getCurrent()
-                val videoId = currentVideo?.url?.toID()
+                val videoId = currentVideo?.url?.toID() ?: metaVideoId
                 viewModel.updateCurrentTrack(currentVideo, isAudioOnly = true)
 
                 val binding = _binding
@@ -849,16 +1010,19 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         if (isShowingLyrics) {
             // Switch back to thumbnail
-            binding.lyricsContainer.visibility = android.view.View.GONE
+            binding.lyricsContainer.visibility = android.view.View.INVISIBLE
             binding.thumbnail.parent.let { if (it is android.view.View) it.visibility = android.view.View.VISIBLE }
         } else {
             // Switch to lyrics
-            binding.thumbnail.parent.let { if (it is android.view.View) it.visibility = android.view.View.GONE }
+            binding.thumbnail.parent.let { if (it is android.view.View) it.visibility = android.view.View.INVISIBLE }
             binding.lyricsContainer.visibility = android.view.View.VISIBLE
+            binding.lyricsContainer.requestLayout()
 
             // Check if we already have the lyrics for this song loaded
             if (lyricsFetchedVideoId != videoId) {
                 loadLyrics(currentVideo, videoId)
+            } else {
+                updateActiveLyricsLine(playerController?.currentPosition ?: 0L)
             }
         }
     }
@@ -866,9 +1030,9 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     private fun loadLyrics(currentVideo: StreamItem, videoId: String) {
         val binding = _binding ?: return
         binding.progress.visibility = android.view.View.VISIBLE
-        binding.lyricsRecycler.visibility = android.view.View.GONE
-        binding.plainLyricsScroll.visibility = android.view.View.GONE
-        binding.noLyricsLayout.visibility = android.view.View.GONE
+        binding.lyricsRecycler.visibility = android.view.View.INVISIBLE
+        binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+        binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
 
         lifecycleScope.launch {
             var syncedLrc: String? = null
@@ -883,7 +1047,10 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                 app.libre.helpers.LocalLyricsHelper.findLocalLyrics(videoId)
             }
             if (localLyrics != null) {
-                if (localLyrics.contains("[") && localLyrics.contains("]")) {
+                val hasLrcTimestamps = Regex("""\[\d+:\d+(?:\.\d+)?\]""").containsMatchIn(localLyrics) ||
+                    localLyrics.contains("start_ms:") ||
+                    localLyrics.contains("start_ms :")
+                if (hasLrcTimestamps) {
                     syncedLrc = localLyrics
                 } else {
                     plainText = localLyrics
@@ -1003,19 +1170,49 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                         }
                     })
                     binding.lyricsRecycler.visibility = android.view.View.VISIBLE
-                    binding.plainLyricsScroll.visibility = android.view.View.GONE
-                    binding.noLyricsLayout.visibility = android.view.View.GONE
+                    binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+                    binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
+                    binding.lyricsRecycler.post {
+                        val r = _binding?.lyricsRecycler ?: return@post
+                        if (r.width > 0 && r.height > 0) {
+                            r.measure(
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.width, android.view.View.MeasureSpec.EXACTLY),
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.height, android.view.View.MeasureSpec.EXACTLY)
+                            )
+                            r.layout(r.left, r.top, r.right, r.bottom)
+                        }
+                        updateActiveLyricsLine(playerController?.currentPosition ?: 0L)
+                    }
                 } else if (plainText != null) {
-                    binding.plainLyricsText.text = plainText
-                    binding.plainLyricsScroll.visibility = android.view.View.VISIBLE
-                    binding.lyricsRecycler.visibility = android.view.View.GONE
-                    binding.noLyricsLayout.visibility = android.view.View.GONE
+                    val plainLines = plainText.lines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .map { SyncedLine(-1L, it) }
                     syncedLines = emptyList()
                     syncedAdapter = null
+                    binding.lyricsRecycler.itemAnimator = null
+                    binding.lyricsRecycler.clipToPadding = false
+                    binding.lyricsRecycler.setPadding(0, 32, 0, 32)
+                    binding.lyricsRecycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(requireContext())
+                    binding.lyricsRecycler.adapter = SyncedLyricsAdapter(plainLines, isPlainMode = true) {}
+                    binding.lyricsRecycler.clearOnScrollListeners()
+                    binding.lyricsRecycler.visibility = android.view.View.VISIBLE
+                    binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+                    binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
+                    binding.lyricsRecycler.post {
+                        val r = _binding?.lyricsRecycler ?: return@post
+                        if (r.width > 0 && r.height > 0) {
+                            r.measure(
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.width, android.view.View.MeasureSpec.EXACTLY),
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.height, android.view.View.MeasureSpec.EXACTLY)
+                            )
+                            r.layout(r.left, r.top, r.right, r.bottom)
+                        }
+                    }
                 } else {
                     binding.noLyricsLayout.visibility = android.view.View.VISIBLE
-                    binding.plainLyricsScroll.visibility = android.view.View.GONE
-                    binding.lyricsRecycler.visibility = android.view.View.GONE
+                    binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+                    binding.lyricsRecycler.visibility = android.view.View.INVISIBLE
                     syncedLines = emptyList()
                     syncedAdapter = null
                 }
@@ -1064,7 +1261,12 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                         val sec = match.groupValues[2].toLongOrNull() ?: 0L
                         val msStr = match.groupValues[3]
                         var ms = msStr.toLongOrNull() ?: 0L
-                        if (msStr.length == 2) ms *= 10 // Convert .34 to 340ms
+                        ms = when (msStr.length) {
+                            1 -> ms * 100
+                            2 -> ms * 10
+                            3 -> ms
+                            else -> msStr.take(3).toLongOrNull() ?: 0L
+                        }
                         val timeMs = ((min * 60 + sec) * 1000 + ms + offsetMs).coerceAtLeast(0L)
                         lines.add(SyncedLine(timeMs, text))
                     }
@@ -1115,6 +1317,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
     class SyncedLyricsAdapter(
         private val lines: List<SyncedLine>,
+        private val isPlainMode: Boolean = false,
         private val onLineClick: (SyncedLine) -> Unit
     ) : androidx.recyclerview.widget.RecyclerView.Adapter<SyncedLyricsAdapter.ViewHolder>() {
 
@@ -1138,9 +1341,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT
                 )
-                setPadding(32, 18, 32, 18)
+                setPadding(40, 22, 40, 22)
                 gravity = android.view.Gravity.CENTER_HORIZONTAL
-                setLineSpacing(0f, 1.25f)
+                textSize = 20f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setLineSpacing(0f, 1.3f)
             }
             return ViewHolder(textView)
         }
@@ -1169,31 +1374,26 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         private fun applyLineState(holder: ViewHolder, isCurrent: Boolean, animate: Boolean) {
             val context = holder.textView.context
-            val primaryColor = ThemeHelper.getThemeColor(context, android.R.attr.textColorPrimary)
-            val inactiveColor = androidx.core.graphics.ColorUtils.setAlphaComponent(primaryColor, (0.35f * 255).toInt())
-
-            val targetAlpha = if (isCurrent) 1.0f else 0.35f
-            val targetScale = if (isCurrent) 1.06f else 1.0f
-            val targetSize = if (isCurrent) 23f else 19f
-            val targetColor = if (isCurrent) primaryColor else inactiveColor
-            val targetTypeface = if (isCurrent) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-
-            holder.textView.typeface = targetTypeface
-            holder.textView.setTextColor(targetColor)
-            holder.textView.textSize = targetSize
-
-            if (animate) {
-                holder.textView.animate()
-                    .alpha(targetAlpha)
-                    .scaleX(targetScale)
-                    .scaleY(targetScale)
-                    .setDuration(220)
-                    .start()
-            } else {
-                holder.textView.alpha = targetAlpha
-                holder.textView.scaleX = targetScale
-                holder.textView.scaleY = targetScale
+            val activeColor = ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurface)
+            if (isPlainMode) {
+                holder.textView.typeface = android.graphics.Typeface.DEFAULT
+                holder.textView.setTextColor(activeColor)
+                holder.textView.textSize = 18f
+                holder.textView.alpha = 0.9f
+                holder.textView.scaleX = 1.0f
+                holder.textView.scaleY = 1.0f
+                return
             }
+            val inactiveColor = ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant)
+
+            val targetAlpha = if (isCurrent) 1.0f else 0.38f
+            val targetColor = if (isCurrent) activeColor else inactiveColor
+
+            holder.textView.animate().cancel()
+            holder.textView.setTextColor(targetColor)
+            holder.textView.alpha = targetAlpha
+            holder.textView.scaleX = 1.0f
+            holder.textView.scaleY = 1.0f
         }
 
         override fun getItemCount(): Int = lines.size

@@ -300,7 +300,7 @@ class NewPipeMediaServiceRepository : MediaServiceRepository {
                     duration = 0L
                 )
             }
-            return@withContext JioSaavnMediaServiceRepository().getStreams(videoId)
+            throw IllegalArgumentException("Unsupported non-YouTube stream id: $videoId")
         }
         val resp = try {
             val respAsync = async {
@@ -392,7 +392,7 @@ class NewPipeMediaServiceRepository : MediaServiceRepository {
 
     override suspend fun getSearchResults(searchQuery: String, filter: String): SearchResult {
         if (filter.startsWith("jiosaavn")) {
-            return JioSaavnMediaServiceRepository().getSearchResults(searchQuery, filter)
+            return MediaServiceRepository.instance.getSearchResults(searchQuery, filter)
         }
 
         if (filter.startsWith("music_")) {
@@ -430,7 +430,7 @@ class NewPipeMediaServiceRepository : MediaServiceRepository {
         nextPage: String
     ): SearchResult {
         if (filter.startsWith("jiosaavn")) {
-            return JioSaavnMediaServiceRepository().getSearchResultsNextPage(searchQuery, filter, nextPage)
+            return MediaServiceRepository.instance.getSearchResultsNextPage(searchQuery, filter, nextPage)
         }
 
         if (filter.startsWith("music_")) {

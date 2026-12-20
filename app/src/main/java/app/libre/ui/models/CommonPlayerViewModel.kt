@@ -44,6 +44,7 @@ class CommonPlayerViewModel : ViewModel() {
     val isMiniPlayerVisible = MutableLiveData(false)
     val isFullscreen = MutableLiveData(false)
     val systemBarInsets = MutableLiveData<androidx.core.graphics.Insets>()
+    val bottomNavOffsetPx = MutableLiveData(0)
     var maxSheetHeightPx = 0
 
     val sheetExpand = MutableLiveData<Boolean?>()

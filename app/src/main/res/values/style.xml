@@ -153,6 +153,18 @@
 
     </style>
 
+    <style name="Chip.Minimal" parent="Widget.Material3.Chip.Filter">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_width">wrap_content</item>
+        <item name="chipStrokeWidth">0dp</item>
+        <item name="chipCornerRadius">12dp</item>
+        <item name="chipBackgroundColor">@color/minimal_chip_bg</item>
+        <item name="android:textColor">@color/minimal_chip_text</item>
+        <item name="checkedIconVisible">false</item>
+        <item name="chipMinHeight">34dp</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
     <style name="ItemRow">
 
         <item name="android:layout_width">match_parent</item>

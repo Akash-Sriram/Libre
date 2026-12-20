@@ -25,14 +25,36 @@ interface LocalAudioMetadataCacheDao {
     suspend fun getAllLocalPaths(): List<VideoIdPath>
 
     /** Upserts just the videoId + localFilePath, leaving existing metadata untouched. */
-    @Query("INSERT OR REPLACE INTO localAudioMetadataCache (videoId, localFilePath, title, uploader, thumbnailUrl, duration, cachedAtMs) " +
+    @Query("INSERT OR REPLACE INTO localAudioMetadataCache (videoId, localFilePath, title, uploader, thumbnailUrl, duration, cachedAtMs, fileSize, lastModifiedMs, album) " +
            "VALUES (:videoId, :localFilePath, " +
            "COALESCE((SELECT title FROM localAudioMetadataCache WHERE videoId = :videoId), ''), " +
            "COALESCE((SELECT uploader FROM localAudioMetadataCache WHERE videoId = :videoId), ''), " +
            "COALESCE((SELECT thumbnailUrl FROM localAudioMetadataCache WHERE videoId = :videoId), ''), " +
            "COALESCE((SELECT duration FROM localAudioMetadataCache WHERE videoId = :videoId), 0), " +
-           "COALESCE((SELECT cachedAtMs FROM localAudioMetadataCache WHERE videoId = :videoId), strftime('%s','now')*1000))")
+           "COALESCE((SELECT cachedAtMs FROM localAudioMetadataCache WHERE videoId = :videoId), strftime('%s','now')*1000), " +
+           "COALESCE((SELECT fileSize FROM localAudioMetadataCache WHERE videoId = :videoId), 0), " +
+           "COALESCE((SELECT lastModifiedMs FROM localAudioMetadataCache WHERE videoId = :videoId), 0), " +
+           "COALESCE((SELECT album FROM localAudioMetadataCache WHERE videoId = :videoId), ''))")
     suspend fun upsertPath(videoId: String, localFilePath: String)
+
+    @Query(
+        "UPDATE localAudioMetadataCache SET title = :title, uploader = :uploader, album = :album, " +
+            "duration = CASE WHEN :duration > 0 THEN :duration ELSE duration END, " +
+            "thumbnailUrl = CASE WHEN :thumbnailUrl != '' THEN :thumbnailUrl ELSE thumbnailUrl END, " +
+            "fileSize = :fileSize, lastModifiedMs = :lastModifiedMs, cachedAtMs = :cachedAtMs " +
+            "WHERE videoId = :videoId"
+    )
+    suspend fun updateIncrementalMetadata(
+        videoId: String,
+        title: String,
+        uploader: String,
+        album: String,
+        fileSize: Long,
+        lastModifiedMs: Long,
+        duration: Long = 0L,
+        thumbnailUrl: String = "",
+        cachedAtMs: Long = System.currentTimeMillis()
+    )
 
     @Query("DELETE FROM localAudioMetadataCache WHERE videoId = :videoId")
     suspend fun deleteByVideoId(videoId: String)

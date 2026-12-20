@@ -70,17 +70,33 @@ open class OnlinePlayerService : AbstractPlayerService() {
     private var fetchVideoInfoJob: Job? = null
     private var prefetchJob: Job? = null
 
-    private fun prefetchNextTrack() {
+    @androidx.annotation.VisibleForTesting
+    internal fun prefetchNextTrack() {
         prefetchJob?.cancel()
         val nextVideoId = PlayingQueue.getNext() ?: return
 
         prefetchJob = scope.launch(Dispatchers.IO) {
             try {
-                // 1. Local Track Fast-Path Pre-Check
+                // 1. Local Track Fast-Path Pre-Check & Gapless MediaSource Preload
                 val localPath = if (isAudioOnlyPlayer) app.libre.helpers.LocalAudioMatcher.getLocalPathAsync(nextVideoId) else null
-                if (localPath != null) {
-                    app.libre.helpers.LocalAudioMatcher.getCachedMetadata(nextVideoId)
-                    app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(this@OnlinePlayerService, nextVideoId)
+                if (localPath != null && java.io.File(localPath).exists()) {
+                    app.libre.helpers.LocalAudioMatcher.registerTitleMatch(nextVideoId, localPath)
+                    val nextStreams = buildLocalStreams(nextVideoId, localPath, PlayingQueue.getItem(nextVideoId))
+                    if (PlayingQueue.repeatMode != Player.REPEAT_MODE_ONE) {
+                        val nextSource = createLocalMediaSource(nextVideoId, localPath, nextStreams)
+                        withContext(Dispatchers.Main) {
+                            val player = exoPlayer ?: return@withContext
+                            val currentIdx = player.currentMediaItemIndex.coerceAtLeast(0)
+                            val nextIdx = currentIdx + 1
+                            if (nextIdx < player.mediaItemCount && player.getMediaItemAt(nextIdx).mediaId == nextVideoId) {
+                                return@withContext
+                            }
+                            if (player.mediaItemCount > nextIdx) {
+                                player.removeMediaItems(nextIdx, player.mediaItemCount)
+                            }
+                            player.addMediaSource(nextSource)
+                        }
+                    }
                     return@launch
                 }
 
@@ -93,8 +109,76 @@ open class OnlinePlayerService : AbstractPlayerService() {
     }
 
     private var isRecoveringFromError = false
+    private var startPausedOnLaunch = false
+    private var restorePositionMsOnLaunch = 0L
+    private var isCurrentTrackOffline = false
+    private var audioStreamIndex = 0
+    private var playCountJob: kotlinx.coroutines.Job? = null
+    private var crossfadeJob: kotlinx.coroutines.Job? = null
+    private var targetTrackVolume: Float = 1f
+
+    private fun schedulePlayCount(trackId: String?) {
+        playCountJob?.cancel()
+        val id = trackId?.takeIf { it.isNotBlank() } ?: return
+        playCountJob = scope.launch {
+            kotlinx.coroutines.delay(PLAY_COUNT_THRESHOLD_MS)
+            val stillPlaying = withContext(Dispatchers.Main) {
+                videoId == id && exoPlayer?.isPlaying == true
+            }
+            if (stillPlaying) {
+                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(id)
+            }
+        }
+    }
+
+    private fun persistPlaybackSnapshot() {
+        if (!hasVideoId() || PlayingQueue.isEmpty()) return
+        val pos = exoPlayer?.currentPosition ?: 0L
+        app.libre.helpers.QueuePersistenceHelper.saveState(
+            context = this,
+            currentVideoId = videoId,
+            positionMs = pos,
+            isOffline = isCurrentTrackOffline
+        )
+    }
 
     private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val transitionedId = mediaItem?.mediaId?.takeIf { it.isNotBlank() } ?: return
+            if (transitionedId == videoId) return
+
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+            ) {
+                videoId = transitionedId
+                audioStreamIndex = 0
+                isCurrentTrackOffline = transitionedId.startsWith("/") ||
+                    app.libre.helpers.LocalAudioMatcher.getLocalPath(transitionedId) != null
+                PlayingQueue.getItem(transitionedId)?.let { PlayingQueue.updateCurrent(it) }
+                updatePlaylistMetadata {
+                    setExtras(Bundle().apply {
+                        putString(IntentData.videoId, transitionedId)
+                    })
+                }
+                schedulePlayCount(transitionedId)
+                prefetchNextTrack()
+                persistPlaybackSnapshot()
+                val transitionedPath = if (transitionedId.startsWith("/")) transitionedId else app.libre.helpers.LocalAudioMatcher.getLocalPath(transitionedId)
+                applyTrackVolumeAndCrossfade(transitionedPath, animateFadeIn = true)
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                schedulePlayCount(videoId)
+            } else {
+                playCountJob?.cancel()
+                if (PlayingQueue.isNotEmpty()) {
+                    persistPlaybackSnapshot()
+                }
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_ENDED -> {
@@ -110,6 +194,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
                     isTransitioning = false
                     isRecoveringFromError = false
                     prefetchNextTrack()
+                    persistPlaybackSnapshot()
                 }
             }
         }
@@ -120,8 +205,33 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
             val isHttpError = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
                     || errorMsg.contains("403")
+                    || errorMsg.contains("404")
                     || errorMsg.contains("Response code: 403")
+                    || errorMsg.contains("Response code: 404")
                     || error.cause?.message?.contains("403") == true
+
+            // JioSaavn progressive bitrate step-down (320 -> 160 -> 96 kbps) on HTTP/IO errors
+            val availableAudio = streams?.audioStreams.orEmpty()
+            if (isHttpError && availableAudio.size > audioStreamIndex + 1 &&
+                app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId)
+            ) {
+                audioStreamIndex += 1
+                val fallbackStream = availableAudio[audioStreamIndex]
+                val currentPos = exoPlayer?.currentPosition ?: 0L
+                Log.i("OnlinePlayerService", "JioSaavn stream failed for $videoId; stepping down to ${fallbackStream.quality}")
+                exoPlayer?.apply {
+                    val mediaItem = createMediaItem(
+                        fallbackStream.url.orEmpty().toUri(),
+                        fallbackStream.mimeType ?: MimeTypes.AUDIO_UNKNOWN,
+                        streams!!
+                    )
+                    setMediaItem(mediaItem)
+                    if (currentPos > 0L) seekTo(currentPos)
+                    prepare()
+                    play()
+                }
+                return
+            }
 
             if (isHttpError && !isRecoveringFromError && videoId.length == 11) {
                 isRecoveringFromError = true
@@ -154,6 +264,16 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 return
             }
 
+            val isLocalPlayback = videoId.startsWith("/") || app.libre.helpers.LocalAudioMatcher.getLocalPath(videoId) != null
+            if (isLocalPlayback) {
+                val nextId = PlayingQueue.getNext()
+                if (nextId != null && nextId != videoId) {
+                    Log.w("OnlinePlayerService", "Local audio playback failed for $videoId; skipping to next track $nextId")
+                    playNextVideo(nextId)
+                    return
+                }
+            }
+
             super.onPlayerError(error)
         }
     }
@@ -165,11 +285,15 @@ open class OnlinePlayerService : AbstractPlayerService() {
             return
         }
         isAudioOnlyPlayer = args.getBoolean(IntentData.audioOnly)
+        startPausedOnLaunch = args.getBoolean(IntentData.startPaused, false)
+        restorePositionMsOnLaunch = args.getLong(IntentData.restorePositionMs, 0L)
+        updateAudioAttributes()
 
         // get the intent arguments
         // call toID() to strip any URL path prefix (e.g. /watch?v=, /watch/)
         // since the adapter may pass the full item.url instead of a bare videoId
         videoId = playerData.videoId!!.toID()
+        isCurrentTrackOffline = playerData.isOffline
         playlistId = playerData.playlistId
         channelId = playerData.channelId
         startTimestampSeconds = playerData.timestamp
@@ -185,7 +309,11 @@ open class OnlinePlayerService : AbstractPlayerService() {
     override suspend fun startPlayback() {
         super.startPlayback()
 
-        val timestampMs = startTimestampSeconds?.times(1000) ?: 0L
+        val timestampMs = if (restorePositionMsOnLaunch > 0L) {
+            restorePositionMsOnLaunch.also { restorePositionMsOnLaunch = 0L }
+        } else {
+            startTimestampSeconds?.times(1000) ?: 0L
+        }
         startTimestampSeconds = null
 
         // stop any previous task for loading video info
@@ -205,46 +333,14 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 videoId
             } else {
                 app.libre.helpers.LocalAudioMatcher.getLocalPathAsync(videoId)
-                    ?: currentQueueItem?.title?.let { app.libre.helpers.LocalAudioMatcher.getLocalPathByTitle(it, currentQueueItem.uploaderName.orEmpty()) }
             }
 
             if (localPath != null) {
                 // LOCAL FILE EXISTS — play instantly with cached/local metadata with ZERO network calls!
+                isCurrentTrackOffline = true
+                audioStreamIndex = 0
                 app.libre.helpers.LocalAudioMatcher.registerTitleMatch(videoId, localPath)
-
-                // Build streams immediately from cache or embedded file info
-                val cached = app.libre.helpers.LocalAudioMatcher.getCachedMetadata(videoId)
-                val playlistItem = if (cached == null) {
-                    withContext(Dispatchers.IO) {
-                        try {
-                            app.libre.db.DatabaseHolder.Database.localPlaylistsDao().getPlaylistItemByVideoId(videoId)
-                        } catch (e: Exception) { null }
-                    }
-                } else null
-                
-                val streamItem = currentQueueItem ?: playlistItem?.toStreamItem()
-                val localArt = app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(this@OnlinePlayerService, videoId)
-                    ?: app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(this@OnlinePlayerService, localPath)
-                val thumbnailUrl = localArt
-                    ?: streamItem?.thumbnail?.takeIf { it.isNotBlank() }
-                    ?: cached?.thumbnailUrl.orEmpty()
-                
-                val fileTitle = app.libre.helpers.LocalAudioMatcher.getTitleFromFile(localPath, streamItem?.title)
-                    ?: cached?.title?.takeIf { it.isNotBlank() }
-                    ?: streamItem?.title
-                    ?: if (isLocalFile) java.io.File(localPath).nameWithoutExtension else "Local Audio"
-                val fileArtist = app.libre.helpers.LocalAudioMatcher.getArtistFromFile(localPath, streamItem?.title)
-                    ?: cached?.uploader?.takeIf { it.isNotBlank() }
-                    ?: streamItem?.uploaderName
-                    ?: "Local Artist"
-
-                streams = Streams(
-                    title = fileTitle,
-                    uploader = fileArtist,
-                    artist = fileArtist,
-                    thumbnailUrl = thumbnailUrl,
-                    duration = cached?.duration?.takeIf { it > 0 } ?: streamItem?.duration ?: 0L
-                )
+                streams = buildLocalStreams(videoId, localPath, currentQueueItem)
 
                 streams?.toStreamItem(videoId)?.let {
                     PlayingQueue.updateCurrent(it)
@@ -256,6 +352,37 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 withContext(Dispatchers.Main) {
                     setStreamSource()   // setStreamSource sees localPath and routes to local file
                     configurePlayer(timestampMs)
+                }
+                return@launch
+            }
+
+            if (videoId.startsWith("/")) {
+                Log.w("OnlinePlayerService", "Local file missing on disk: $videoId; skipping instead of fetching online.")
+                withContext(Dispatchers.Main) {
+                    val nextId = PlayingQueue.getNext()
+                    if (nextId != null && nextId != videoId) {
+                        playNextVideo(nextId)
+                    } else {
+                        isTransitioning = false
+                        toastFromMainThread(getString(R.string.local_file_missing))
+                    }
+                }
+                return@launch
+            }
+
+            isCurrentTrackOffline = false
+            audioStreamIndex = 0
+
+            // Offline guard: in mixed playlists without internet, skip cleanly instead of hanging/toasting raw errors
+            if (!app.libre.helpers.NetworkHelper.isNetworkAvailable(this@OnlinePlayerService)) {
+                withContext(Dispatchers.Main) {
+                    val nextLocal = findNextPlayableOfflineTrack(videoId)
+                    if (nextLocal != null) {
+                        playNextVideo(nextLocal)
+                    } else {
+                        isTransitioning = false
+                        toastFromMainThread(getString(R.string.no_internet_playback))
+                    }
                 }
                 return@launch
             }
@@ -310,11 +437,36 @@ open class OnlinePlayerService : AbstractPlayerService() {
             exoPlayer?.seekTo(seekToPositionMs)
         }
 
+        val startPaused = startPausedOnLaunch
+        startPausedOnLaunch = false
         exoPlayer?.apply {
-            // automatically start playback when using the audio player
-            playWhenReady = PlayerHelper.playAutomatically || isAudioOnlyPlayer
+            // automatically start playback unless restoring a paused session on cold launch
+            playWhenReady = if (startPaused) false else (PlayerHelper.playAutomatically || isAudioOnlyPlayer)
             prepare()
         }
+        persistPlaybackSnapshot()
+    }
+
+    override fun onDestroy() {
+        playCountJob?.cancel()
+        persistPlaybackSnapshot()
+        super.onDestroy()
+    }
+
+    private fun findNextPlayableOfflineTrack(currentId: String): String? {
+        val snapshot = PlayingQueue.getStreams()
+        if (snapshot.isEmpty()) return null
+        val startIdx = snapshot.indexOfFirst { it.url?.toID() == currentId.toID() }
+        for (offset in 1 until snapshot.size) {
+            val idx = if (startIdx >= 0) (startIdx + offset) % snapshot.size else offset
+            val candidate = snapshot[idx]
+            val candidateId = candidate.url?.toID().orEmpty()
+            if (candidateId.isEmpty() || candidateId == currentId.toID()) continue
+            val exists = (candidateId.startsWith("/") && java.io.File(candidateId).exists()) ||
+                app.libre.helpers.LocalAudioMatcher.getLocalPath(candidateId) != null
+            if (exists) return candidateId
+        }
+        return null
     }
 
     /**
@@ -342,10 +494,57 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
 
 
+    private fun applyTrackVolumeAndCrossfade(localPath: String?, animateFadeIn: Boolean) {
+        crossfadeJob?.cancel()
+        val replayGainEnabled = runCatching {
+            app.libre.helpers.PreferenceHelper.getBoolean(
+                app.libre.constants.PreferenceKeys.REPLAYGAIN_ENABLED,
+                true
+            )
+        }.getOrDefault(true)
+        val crossfadeMs = runCatching {
+            app.libre.helpers.PreferenceHelper.getString(
+                app.libre.constants.PreferenceKeys.CROSSFADE_DURATION_MS,
+                "0"
+            ).toLongOrNull() ?: 0L
+        }.getOrDefault(0L)
+
+        crossfadeJob = scope.launch {
+            val vol = if (replayGainEnabled && localPath != null) {
+                val gainDb = app.libre.helpers.LocalAudioTagReader.readReplayGainDb(localPath)
+                app.libre.helpers.LocalAudioTagReader.computeVolumeMultiplier(gainDb)
+            } else {
+                1f
+            }
+            targetTrackVolume = vol
+            withContext(Dispatchers.Main) {
+                val player = exoPlayer ?: return@withContext
+                if (animateFadeIn && crossfadeMs > 0L) {
+                    val steps = 16
+                    val stepDelay = (crossfadeMs / steps).coerceAtLeast(25L)
+                    for (i in 1..steps) {
+                        val fraction = i.toFloat() / steps
+                        player.volume = (0.05f + 0.95f * fraction) * vol
+                        if (i < steps) kotlinx.coroutines.delay(stepDelay)
+                    }
+                } else {
+                    player.volume = vol
+                }
+            }
+        }
+    }
+
     override fun navigateVideo(videoId: String) {
         this.streams = null
+        this.audioStreamIndex = 0
+        this.playCountJob?.cancel()
+        this.crossfadeJob?.cancel()
 
         super.navigateVideo(videoId)
+    }
+
+    companion object {
+        private const val PLAY_COUNT_THRESHOLD_MS = 15_000L
     }
 
     /**
@@ -358,20 +557,12 @@ open class OnlinePlayerService : AbstractPlayerService() {
         val localPath = if (isLocalFile) videoId else app.libre.helpers.LocalAudioMatcher.getLocalPath(videoId)
         if (localPath != null) {
             android.util.Log.i("OnlinePlayerService", "Local audio match found: $localPath. Playing locally instead of streaming!")
-            val localUri = android.net.Uri.fromFile(java.io.File(localPath))
-            // Detect MIME type from file extension so ExoPlayer parses the container correctly.
-            // Hardcoding AUDIO_MPEG caused M4A/FLAC/OGG files to fail 3-4 times before playing.
-            val mimeType = when (localPath.substringAfterLast('.').lowercase()) {
-                "m4a"  -> androidx.media3.common.MimeTypes.AUDIO_MP4
-                "flac" -> androidx.media3.common.MimeTypes.AUDIO_FLAC
-                "ogg"  -> androidx.media3.common.MimeTypes.AUDIO_OGG
-                "wav"  -> androidx.media3.common.MimeTypes.AUDIO_WAV
-                else   -> androidx.media3.common.MimeTypes.AUDIO_MPEG // mp3 default
-            }
-            val mediaItem = createMediaItem(localUri, mimeType, streams)
-            exoPlayer?.setMediaItem(mediaItem)
+            val localSource = createLocalMediaSource(videoId, localPath, streams)
+            exoPlayer?.setMediaSource(localSource)
+            applyTrackVolumeAndCrossfade(localPath, animateFadeIn = false)
             return
         }
+        applyTrackVolumeAndCrossfade(null, animateFadeIn = false)
 
         when {
             // SABR
@@ -460,7 +651,8 @@ open class OnlinePlayerService : AbstractPlayerService() {
             }
             // Progressive audio fallback (e.g. JioSaavn progressive audio streams)
             streams.audioStreams.isNotEmpty() -> {
-                val audioStream = streams.audioStreams.first()
+                val safeIdx = audioStreamIndex.coerceIn(0, streams.audioStreams.lastIndex)
+                val audioStream = streams.audioStreams[safeIdx]
                 val audioUri = audioStream.url.orEmpty().toUri()
                 val mediaItem = createMediaItem(
                     audioUri,
@@ -485,11 +677,77 @@ open class OnlinePlayerService : AbstractPlayerService() {
             .setMimeType(it.mimeType).build()
     }.orEmpty()
 
-    private fun createMediaItem(uri: Uri, mimeType: String, streams: Streams) =
-        MediaItem.Builder()
-            .setUri(uri)
-            .setMimeType(mimeType)
-            .setSubtitleConfigurations(getSubtitleConfigs())
-            .setMetadata(streams, videoId)
-            .build()
+    private fun resolveLocalMimeType(localPath: String): String =
+        when (localPath.substringAfterLast('.').lowercase()) {
+            "m4a" -> MimeTypes.AUDIO_MP4
+            "aac" -> MimeTypes.AUDIO_AAC
+            "flac" -> MimeTypes.AUDIO_FLAC
+            "ogg", "opus" -> MimeTypes.AUDIO_OGG
+            "wav" -> MimeTypes.AUDIO_WAV
+            else -> MimeTypes.AUDIO_MPEG
+        }
+
+    private suspend fun buildLocalStreams(
+        targetVideoId: String,
+        localPath: String,
+        queueItem: app.libre.api.obj.StreamItem?
+    ): Streams {
+        val cached = app.libre.helpers.LocalAudioMatcher.getCachedMetadata(targetVideoId)
+        val playlistItem = if (cached == null) {
+            withContext(Dispatchers.IO) {
+                try {
+                    app.libre.db.DatabaseHolder.Database.localPlaylistsDao().getPlaylistItemByVideoId(targetVideoId)
+                } catch (_: Exception) { null }
+            }
+        } else null
+
+        val streamItem = queueItem ?: playlistItem?.toStreamItem()
+        val localArt = app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(this@OnlinePlayerService, targetVideoId)
+            ?: app.libre.helpers.LocalAudioMatcher.getEmbeddedArtUri(this@OnlinePlayerService, localPath)
+        val thumbnailUrl = localArt
+            ?: streamItem?.thumbnail?.takeIf { it.isNotBlank() }
+            ?: cached?.thumbnailUrl.orEmpty()
+
+        val isFilePath = targetVideoId.startsWith("/")
+        val fileTitle = app.libre.helpers.LocalAudioMatcher.getTitleFromFile(localPath, streamItem?.title)
+            ?: cached?.title?.takeIf { it.isNotBlank() }
+            ?: streamItem?.title
+            ?: if (isFilePath) java.io.File(localPath).nameWithoutExtension else "Local Audio"
+        val fileArtist = app.libre.helpers.LocalAudioMatcher.getArtistFromFile(localPath, streamItem?.title)
+            ?: cached?.uploader?.takeIf { it.isNotBlank() }
+            ?: streamItem?.uploaderName
+            ?: "Local Artist"
+
+        return Streams(
+            title = fileTitle,
+            uploader = fileArtist,
+            artist = fileArtist,
+            thumbnailUrl = thumbnailUrl,
+            duration = cached?.duration?.takeIf { it > 0 } ?: streamItem?.duration ?: 0L
+        )
+    }
+
+    private fun createLocalMediaSource(
+        targetVideoId: String,
+        localPath: String,
+        trackStreams: Streams
+    ): MediaSource {
+        val localUri = Uri.fromFile(java.io.File(localPath))
+        val mediaItem = createMediaItem(localUri, resolveLocalMimeType(localPath), trackStreams, targetVideoId)
+        // Bypass SimpleCache so local storage tracks stream directly from disk
+        return ProgressiveMediaSource.Factory(DefaultDataSource.Factory(this)).createMediaSource(mediaItem)
+    }
+
+    private fun createMediaItem(
+        uri: Uri,
+        mimeType: String,
+        streams: Streams,
+        itemId: String = videoId
+    ) = MediaItem.Builder()
+        .setMediaId(itemId)
+        .setUri(uri)
+        .setMimeType(mimeType)
+        .setSubtitleConfigurations(getSubtitleConfigs())
+        .setMetadata(streams, itemId)
+        .build()
 }

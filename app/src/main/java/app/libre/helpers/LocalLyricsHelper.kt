@@ -104,47 +104,84 @@ object LocalLyricsHelper {
     }
 
     /**
-     * Scans ID3 header for USLT/SYLT frames or MP4 ©lyr atom for embedded lyrics.
+     * Scans ID3 header (USLT), MP4 ©lyr atom (head or tail), or Vorbis LYRICS tags for embedded lyrics.
      */
-    private fun extractEmbeddedLyrics(file: File): String? {
+    internal fun extractEmbeddedLyrics(file: File): String? {
         if (!file.exists() || file.length() < 128) return null
         return try {
-            val scanLimit = minOf(file.length(), 256 * 1024).toInt()
-            val buffer = ByteArray(scanLimit)
-            FileInputStream(file).use { it.read(buffer) }
+            val windowSize = 512 * 1024
+            val fileLen = file.length()
+            val headLen = minOf(fileLen, windowSize.toLong()).toInt()
+            val headBuf = ByteArray(headLen)
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                raf.readFully(headBuf)
+                extractFromBuffer(headBuf)?.let { return it }
 
-            // 1. ID3v2 USLT (Unsynchronized lyrics) frame
-            val usltMarker = "USLT".toByteArray(Charsets.ISO_8859_1)
-            val usltIdx = indexOfBytes(buffer, usltMarker)
-            if (usltIdx != -1 && usltIdx + 10 < buffer.size) {
-                // Read frame size (4 bytes in ID3v2 synchsafe/standard)
-                val frameSize = ((buffer[usltIdx + 4].toInt() and 0xFF) shl 21) or
-                        ((buffer[usltIdx + 5].toInt() and 0xFF) shl 14) or
-                        ((buffer[usltIdx + 6].toInt() and 0xFF) shl 7) or
-                        (buffer[usltIdx + 7].toInt() and 0xFF)
-                val safeSize = frameSize.coerceIn(1, scanLimit - (usltIdx + 10))
-                val rawPayload = String(buffer, usltIdx + 10, safeSize, Charset.forName("ISO-8859-1"))
-                val clean = rawPayload.replace("\u0000", "").substringAfter("eng", "").substringAfter("xxx", rawPayload).trim()
-                if (clean.length > 20) return clean
+                if (fileLen > windowSize) {
+                    val tailStart = (fileLen - windowSize).coerceAtLeast(0L)
+                    val tailLen = (fileLen - tailStart).toInt()
+                    val tailBuf = ByteArray(tailLen)
+                    raf.seek(tailStart)
+                    raf.readFully(tailBuf)
+                    extractFromBuffer(tailBuf)?.let { return it }
+                }
             }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
-            // 2. MP4 ©lyr atom
-            val lyrMarker = "©lyr".toByteArray(Charsets.ISO_8859_1)
-            val lyrIdx = indexOfBytes(buffer, lyrMarker)
-            if (lyrIdx != -1 && lyrIdx + 8 < buffer.size) {
-                val dataMarker = "data".toByteArray(Charsets.ISO_8859_1)
-                val dataIdx = indexOfBytes(buffer, dataMarker, lyrIdx)
-                if (dataIdx != -1 && dataIdx + 16 < buffer.size) {
-                    val rawLyr = String(buffer, dataIdx + 16, minOf(4096, buffer.size - (dataIdx + 16)), Charsets.UTF_8)
-                    val clean = rawLyr.takeWhile { it.code >= 32 || it == '\n' || it == '\r' || it == '\t' }.trim()
+    private fun extractFromBuffer(buffer: ByteArray): String? {
+        // 1. ID3v2 USLT (Unsynchronized lyrics) frame
+        val usltMarker = "USLT".toByteArray(Charsets.ISO_8859_1)
+        val usltIdx = indexOfBytes(buffer, usltMarker)
+        if (usltIdx != -1 && usltIdx + 10 < buffer.size) {
+            val frameSize = ((buffer[usltIdx + 4].toInt() and 0xFF) shl 21) or
+                ((buffer[usltIdx + 5].toInt() and 0xFF) shl 14) or
+                ((buffer[usltIdx + 6].toInt() and 0xFF) shl 7) or
+                (buffer[usltIdx + 7].toInt() and 0xFF)
+            val safeSize = frameSize.coerceIn(1, buffer.size - (usltIdx + 10))
+            val rawPayload = String(buffer, usltIdx + 10, safeSize, Charset.forName("ISO-8859-1"))
+            val clean = rawPayload.replace("\u0000", "").substringAfter("eng", "").substringAfter("xxx", rawPayload).trim()
+            if (clean.length > 20) return clean
+        }
+
+        // 2. MP4 ©lyr atom: [4B size]['data'][4B type][4B locale][UTF-8 text]
+        val lyrMarker = byteArrayOf(0xA9.toByte(), 'l'.code.toByte(), 'y'.code.toByte(), 'r'.code.toByte())
+        val lyrIdx = indexOfBytes(buffer, lyrMarker)
+        if (lyrIdx != -1 && lyrIdx + 8 < buffer.size) {
+            val dataMarker = "data".toByteArray(Charsets.ISO_8859_1)
+            val dataIdx = indexOfBytes(buffer, dataMarker, lyrIdx)
+            if (dataIdx >= 4 && dataIdx + 12 < buffer.size) {
+                val atomSize = ((buffer[dataIdx - 4].toInt() and 0xFF) shl 24) or
+                    ((buffer[dataIdx - 3].toInt() and 0xFF) shl 16) or
+                    ((buffer[dataIdx - 2].toInt() and 0xFF) shl 8) or
+                    (buffer[dataIdx - 1].toInt() and 0xFF)
+                val payloadStart = dataIdx + 12
+                val payloadLen = if (atomSize > 16) {
+                    minOf(atomSize - 16, buffer.size - payloadStart)
+                } else {
+                    minOf(16_384, buffer.size - payloadStart)
+                }
+                if (payloadLen > 0) {
+                    val clean = String(buffer, payloadStart, payloadLen, Charsets.UTF_8)
+                        .trimEnd('\u0000')
+                        .trim()
                     if (clean.length > 20) return clean
                 }
             }
-
-            null
-        } catch (e: Exception) {
-            null
         }
+
+        // 3. Vorbis / FLAC / Opus LYRICS= comment
+        val vorbisText = String(buffer, Charsets.UTF_8)
+        val vorbisMatch = Regex("""(?is)(?:LYRICS|UNSYNCEDLYRICS)=([^\x00]{20,16384})""").find(vorbisText)
+        if (vorbisMatch != null) {
+            val clean = vorbisMatch.groupValues[1].trim()
+            if (clean.length > 20) return clean
+        }
+
+        return null
     }
 
     private fun indexOfBytes(source: ByteArray, target: ByteArray, startOffset: Int = 0): Int {
