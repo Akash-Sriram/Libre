@@ -305,10 +305,41 @@ object OfflineLibraryHelper {
             .shuffled()
             .distinctBy { it.albumName?.takeIf { a -> a.isNotBlank() } ?: it.url }
             .sortedWith(
-                compareBy<StreamItem> { playStats[it.url.orEmpty().toID()]?.playCount ?: 0 }
+                compareBy<StreamItem> {
+                    val st = playStats[it.url.orEmpty().toID()]
+                    (st?.skipCount ?: 0) > (st?.playCount ?: 0)
+                }
+                    .thenBy { playStats[it.url.orEmpty().toID()]?.playCount ?: 0 }
+                    .thenBy { playStats[it.url.orEmpty().toID()]?.skipCount ?: 0 }
                     .thenBy { playStats[it.url.orEmpty().toID()]?.lastPlayedAtMs ?: 0L }
             )
             .take(limit)
+    }
+
+    /**
+     * Builds an affinity-aware track mix that boosts favorites/well-liked tracks and
+     * deprioritizes frequently skipped tracks, then spaces artists via smart shuffle.
+     */
+    fun buildSmartTrackMix(
+        tracks: List<StreamItem>,
+        playStats: Map<String, LocalPlayStats>
+    ): List<StreamItem> {
+        if (tracks.size <= 2) return tracks.shuffled()
+        val nonSkipped = tracks.filter { item ->
+            val st = playStats[item.url.orEmpty().toID()]
+            st == null || st.isFavorite || st.skipCount <= st.playCount + 1
+        }
+        val basePool = if (nonSkipped.size >= 10) nonSkipped else tracks
+        val weighted = ArrayList<StreamItem>(basePool.size + 40)
+        for (item in basePool) {
+            weighted.add(item)
+            val st = playStats[item.url.orEmpty().toID()]
+            if (st != null && (st.isFavorite || (st.playCount >= 3 && st.skipCount == 0))) {
+                weighted.add(item)
+            }
+        }
+        return app.libre.util.PlayingQueue.smartShuffleList(weighted)
+            .distinctBy { it.url.orEmpty().toID() }
     }
 
     /**

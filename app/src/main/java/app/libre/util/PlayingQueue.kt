@@ -99,8 +99,19 @@ object PlayingQueue {
     fun addAsNext(streamItem: StreamItem) {
         synchronized(queue) {
             if (currentStream == streamItem) return
-            if (queue.contains(streamItem)) queue.remove(streamItem)
-            queue.add(currentIndex() + 1, streamItem)
+            val targetId = streamItem.url?.toID()
+            if (!targetId.isNullOrBlank()) {
+                queue.removeAll { it.url?.toID() == targetId }
+            } else {
+                queue.remove(streamItem)
+            }
+            if (queue.isEmpty()) {
+                queue.add(streamItem)
+                if (currentStream == null) currentStream = streamItem
+                return
+            }
+            val insertIndex = (currentIndex() + 1).coerceIn(0, queue.size)
+            queue.add(insertIndex, streamItem)
         }
     }
 

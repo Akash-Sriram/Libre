@@ -126,7 +126,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 videoId == id && exoPlayer?.isPlaying == true
             }
             if (stillPlaying) {
-                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(id)
+                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(id, listenMs = PLAY_COUNT_THRESHOLD_MS)
             }
         }
     }
@@ -535,6 +535,13 @@ open class OnlinePlayerService : AbstractPlayerService() {
     }
 
     override fun navigateVideo(videoId: String) {
+        val previousId = if (hasVideoId()) this.videoId else null
+        val prevPos = exoPlayer?.currentPosition ?: 0L
+        val prevDuration = exoPlayer?.duration ?: 0L
+        if (previousId != null && previousId != videoId && prevPos in 500L until PLAY_COUNT_THRESHOLD_MS && prevDuration > 30_000L) {
+            app.libre.helpers.LocalPlayStatsHelper.recordSkipAsync(previousId, listenMs = prevPos)
+        }
+
         this.streams = null
         this.audioStreamIndex = 0
         this.playCountJob?.cancel()

@@ -408,8 +408,22 @@
                 app:cornerRadius="24dp"
                 app:icon="@drawable/ic_lyrics"
                 app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toStartOf="@id/repeatBTN"
+                app:layout_constraintEnd_toStartOf="@id/btn_favorite"
                 app:layout_constraintStart_toEndOf="@id/open_queue"
+                app:layout_constraintTop_toTopOf="parent" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_favorite"
+                style="?materialIconButtonFilledTonalStyle"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/favorite_add"
+                app:cornerRadius="24dp"
+                app:icon="@drawable/ic_heart_outline"
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/repeatBTN"
+                app:layout_constraintStart_toEndOf="@id/open_lyrics"
                 app:layout_constraintTop_toTopOf="parent" />
 
             <com.google.android.material.button.MaterialButton
@@ -423,7 +437,7 @@
                 app:iconTint="?attr/colorOnSurfaceVariant"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toStartOf="@id/open_video"
-                app:layout_constraintStart_toEndOf="@id/open_lyrics"
+                app:layout_constraintStart_toEndOf="@id/btn_favorite"
                 app:layout_constraintTop_toTopOf="parent" />
 
             <com.google.android.material.button.MaterialButton

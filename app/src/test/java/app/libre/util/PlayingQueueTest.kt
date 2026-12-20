@@ -129,4 +129,12 @@ class PlayingQueueTest {
         assertEquals(0, consecutiveSameArtist)
         assertTrue("Expected smartShuffleList(5000) < 500ms, took ${elapsedMs}ms", elapsedMs < 500L)
     }
+
+    @Test
+    fun addAsNext_onEmptyQueue_doesNotCrashAndSetsCurrent() {
+        val track = StreamItem(url = "/music/first.m4a", title = "First")
+        PlayingQueue.addAsNext(track)
+        assertEquals(1, PlayingQueue.size())
+        assertEquals(track, PlayingQueue.getCurrent())
+    }
 }

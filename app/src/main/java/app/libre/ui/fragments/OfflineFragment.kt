@@ -417,7 +417,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                                 OfflineHomeRow.QuickMixes(
                                     onTrackMix = {
                                         launchBackgroundMix {
-                                            PlayingQueue.smartShuffleList(sections.allTracks)
+                                            OfflineLibraryHelper.buildSmartTrackMix(sections.allTracks, playStatsMap)
                                         }
                                     },
                                     onAlbumMix = {

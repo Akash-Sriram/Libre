@@ -194,6 +194,19 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             toggleLyrics()
         }
 
+        binding.btnFavorite.addSpringTouchFeedback()
+        binding.btnFavorite.setOnClickListener {
+            val currentId = PlayingQueue.getCurrent()?.url?.toID()?.takeIf { it.isNotBlank() }
+                ?: return@setOnClickListener
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            lifecycleScope.launch {
+                val nowFav = app.libre.helpers.LocalPlayStatsHelper.toggleFavorite(currentId)
+                if (_binding != null && PlayingQueue.getCurrent()?.url?.toID() == currentId) {
+                    applyFavoriteIconState(nowFav)
+                }
+            }
+        }
+
         binding.openVideo.setOnClickListener {
             val currentItem = PlayingQueue.getCurrent() ?: return@setOnClickListener
             val currentId = currentItem.url?.toID() ?: return@setOnClickListener
@@ -648,6 +661,8 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             ThemeHelper.getThemeColor(requireContext(), com.google.android.material.R.attr.colorOnSurfaceVariant)
         }
         binding.playbackSourceBadge.setTextColor(sourceTint)
+        updateVideoModeButtonState()
+        updateFavoriteButtonState(activeId)
         binding.albumAndYear.setOnClickListener {
             val currentItem = PlayingQueue.getCurrent() ?: return@setOnClickListener
             val candidateAlbumId = currentItem.albumId
@@ -773,6 +788,36 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         updateVideoModeButtonState()
         initializeSeekBar()
+    }
+
+    private fun updateFavoriteButtonState(trackId: String?) {
+        val key = trackId?.takeIf { it.isNotBlank() }
+        if (key == null) {
+            applyFavoriteIconState(false)
+            return
+        }
+        lifecycleScope.launch {
+            val isFav = app.libre.helpers.LocalPlayStatsHelper.isFavorite(key)
+            if (_binding != null && PlayingQueue.getCurrent()?.url?.toID() == key) {
+                applyFavoriteIconState(isFav)
+            }
+        }
+    }
+
+    private fun applyFavoriteIconState(isFavorite: Boolean) {
+        val b = _binding ?: return
+        b.btnFavorite.setIconResource(
+            if (isFavorite) R.drawable.ic_hearted else R.drawable.ic_heart_outline
+        )
+        val tint = if (isFavorite) {
+            ThemeHelper.getThemeColor(requireContext(), androidx.appcompat.R.attr.colorPrimary)
+        } else {
+            ThemeHelper.getThemeColor(requireContext(), com.google.android.material.R.attr.colorOnSurfaceVariant)
+        }
+        b.btnFavorite.iconTint = android.content.res.ColorStateList.valueOf(tint)
+        b.btnFavorite.contentDescription = getString(
+            if (isFavorite) R.string.favorite_remove else R.string.favorite_add
+        )
     }
 
     private fun updateThumbnailAsync(thumbnailUri: Uri) {

@@ -34,7 +34,11 @@ object LocalPlayStatsHelper {
         return trimmed.toID().ifBlank { trimmed }
     }
 
-    fun recordPlayAsync(rawIdOrPath: String?, nowMs: Long = System.currentTimeMillis()) {
+    fun recordPlayAsync(
+        rawIdOrPath: String?,
+        nowMs: Long = System.currentTimeMillis(),
+        listenMs: Long = 0L
+    ) {
         val key = normalizeKey(rawIdOrPath.orEmpty())
         if (key.isEmpty()) return
 
@@ -48,7 +52,23 @@ object LocalPlayStatsHelper {
 
         ioScope.launch {
             runCatching {
-                DatabaseHolder.Database.localPlayStatsDao().recordPlay(key, nowMs)
+                DatabaseHolder.Database.localPlayStatsDao().recordPlay(key, nowMs, listenMs)
+                _statsVersion.value = _statsVersion.value + 1L
+            }
+        }
+    }
+
+    fun recordSkipAsync(
+        rawIdOrPath: String?,
+        listenMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val key = normalizeKey(rawIdOrPath.orEmpty())
+        if (key.isEmpty()) return
+
+        ioScope.launch {
+            runCatching {
+                DatabaseHolder.Database.localPlayStatsDao().recordSkip(key, nowMs, listenMs)
                 _statsVersion.value = _statsVersion.value + 1L
             }
         }
