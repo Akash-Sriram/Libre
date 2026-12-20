@@ -25,6 +25,7 @@ import app.libre.util.LinkHandler
 import app.libre.util.TextUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,6 +43,13 @@ class CommentsPagingAdapter(
         areContentsTheSame = { _, _ -> true },
     )
 ) {
+    private val adapterJob = SupervisorJob()
+    private val adapterScope = CoroutineScope(Dispatchers.Main + adapterJob)
+
+    override fun onDetachedFromRecyclerView(recyclerView: androidx.recyclerview.widget.RecyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView)
+        adapterJob.cancel()
+    }
 
     private var clickEventConsumedByLinkHandler = false
     private val cachedReplies = mutableMapOf<String, List<Comment>>()
@@ -168,7 +176,7 @@ class CommentsPagingAdapter(
     private fun CommentsRowBinding.loadReplies(comment: Comment, commentId: String) {
         repliesProgress.isVisible = true
         repliesList.removeAllViews()
-        CoroutineScope(Dispatchers.Main).launch {
+        adapterScope.launch {
             try {
                 val key = comment.repliesPage.orEmpty()
                 val result = withContext(Dispatchers.IO) {

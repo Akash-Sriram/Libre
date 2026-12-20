@@ -61,6 +61,9 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
 
     val handler = Handler(Looper.getMainLooper())
 
+    private val baseServiceJob = kotlinx.coroutines.SupervisorJob()
+    private val baseServiceScope = CoroutineScope(Dispatchers.Main + baseServiceJob)
+
 
 
 
@@ -107,7 +110,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
                 PlayingQueue.queueMode =
                     if (isOfflinePlayer) PlayingQueueMode.OFFLINE else PlayingQueueMode.ONLINE
 
-                CoroutineScope(Dispatchers.IO).launch {
+                baseServiceScope.launch(Dispatchers.IO) {
                     onServiceCreated(args)
                     withContext(Dispatchers.Main) {
                         updateNotification()
@@ -199,7 +202,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
                 if (switchingToVideo && !skipRestart) {
                     val currentPos = exoPlayer?.currentPosition ?: 0L
                     startTimestampSeconds = currentPos / 1000
-                    CoroutineScope(Dispatchers.Main).launch { startPlayback() }
+                    baseServiceScope.launch(Dispatchers.Main) { startPlayback() }
                 }
             }
 
@@ -234,7 +237,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
 
         this.videoId = videoId
 
-        CoroutineScope(Dispatchers.IO).launch {
+        baseServiceScope.launch(Dispatchers.IO) {
             startPlayback()
         }
     }
@@ -445,6 +448,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
 
         notificationProvider = null
         handler.removeCallbacksAndMessages(null)
+        baseServiceJob.cancel()
 
         runCatching {
             exoPlayer?.stop()

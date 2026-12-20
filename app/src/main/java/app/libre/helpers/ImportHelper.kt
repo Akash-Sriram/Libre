@@ -14,7 +14,7 @@ import app.libre.extensions.toID
 import app.libre.extensions.toastFromMainDispatcher
 import app.libre.obj.PipedImportPlaylist
 import app.libre.obj.PipedPlaylistFile
-import app.libre.ui.dialogs.ShareDialog.Companion.YOUTUBE_FRONTEND_URL
+import app.libre.helpers.ShareHelper.YOUTUBE_FRONTEND_URL
 import app.libre.util.TextUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

@@ -91,8 +91,8 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
     var isOffline: Boolean = false
     private var isLocalPlaylist: Boolean = false
-    private var syncedLines = emptyList<SyncedLine>()
-    private var syncedAdapter: SyncedLyricsAdapter? = null
+    private var syncedLines = emptyList<app.libre.lyrics.SyncedLine>()
+    private var syncedAdapter: app.libre.ui.adapters.SyncedLyricsAdapter? = null
     private var lyricsFetchedVideoId: String? = null
     private var isUserScrollingLyrics: Boolean = false
     private val resetLyricsScrollRunnable = Runnable { isUserScrollingLyrics = false }
@@ -610,7 +610,9 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         val rawArtist = localArtist
             ?: metadata.artist?.toString()?.takeIf { it.isNotBlank() }
             ?: currentStream?.uploaderName.orEmpty()
-        val cleanArtist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist.replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "")) ?: ""
+        val cleanArtist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(
+            app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(rawArtist)
+        ) ?: ""
 
         val albumName = localAlbum
             ?: metadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }
@@ -682,7 +684,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     }
 
                     if (resolvedId.isNullOrBlank()) {
-                        val rawArtist = (currentItem.uploaderName ?: "").replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "").trim()
+                        val rawArtist = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(currentItem.uploaderName)
                         val artist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist) ?: rawArtist
                         var targetAlbum = albumName
                         if (targetAlbum.isNullOrBlank()) {
@@ -1093,10 +1095,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                 app.libre.helpers.LocalLyricsHelper.findLocalLyrics(videoId)
             }
             if (localLyrics != null) {
-                val hasLrcTimestamps = Regex("""\[\d+:\d+(?:\.\d+)?\]""").containsMatchIn(localLyrics) ||
-                    localLyrics.contains("start_ms:") ||
-                    localLyrics.contains("start_ms :")
-                if (hasLrcTimestamps) {
+                if (app.libre.lyrics.LrcParser.hasSyncedTimestamps(localLyrics)) {
                     syncedLrc = localLyrics
                 } else {
                     plainText = localLyrics
@@ -1189,10 +1188,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                 lyricsFetchedVideoId = videoId
 
                 if (syncedLrc != null) {
-                    syncedLines = parsedLyricsMemoryCache.get(videoId) ?: parseLrc(syncedLrc).also {
-                        parsedLyricsMemoryCache.put(videoId, it)
-                    }
-                    syncedAdapter = SyncedLyricsAdapter(syncedLines) { line ->
+                    syncedLines = parsedLyricsMemoryCache.get(videoId)
+                        ?: app.libre.lyrics.LrcParser.parse(syncedLrc).also {
+                            parsedLyricsMemoryCache.put(videoId, it)
+                        }
+                    syncedAdapter = app.libre.ui.adapters.SyncedLyricsAdapter(syncedLines) { line ->
                         playerController?.seekTo(line.timeMs)
                     }
                     binding.lyricsRecycler.itemAnimator = null
@@ -1218,43 +1218,24 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     binding.lyricsRecycler.visibility = android.view.View.VISIBLE
                     binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
                     binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
-                    binding.lyricsRecycler.post {
-                        val r = _binding?.lyricsRecycler ?: return@post
-                        if (r.width > 0 && r.height > 0) {
-                            r.measure(
-                                android.view.View.MeasureSpec.makeMeasureSpec(r.width, android.view.View.MeasureSpec.EXACTLY),
-                                android.view.View.MeasureSpec.makeMeasureSpec(r.height, android.view.View.MeasureSpec.EXACTLY)
-                            )
-                            r.layout(r.left, r.top, r.right, r.bottom)
-                        }
-                        updateActiveLyricsLine(playerController?.currentPosition ?: 0L)
-                    }
+                    forceLyricsRecyclerLayout(syncToPlayer = true)
                 } else if (plainText != null) {
                     val plainLines = plainText.lines()
                         .map { it.trim() }
                         .filter { it.isNotEmpty() }
-                        .map { SyncedLine(-1L, it) }
+                        .map { app.libre.lyrics.SyncedLine(-1L, it) }
                     syncedLines = emptyList()
                     syncedAdapter = null
                     binding.lyricsRecycler.itemAnimator = null
                     binding.lyricsRecycler.clipToPadding = false
                     binding.lyricsRecycler.setPadding(0, 32, 0, 32)
                     binding.lyricsRecycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(requireContext())
-                    binding.lyricsRecycler.adapter = SyncedLyricsAdapter(plainLines, isPlainMode = true) {}
+                    binding.lyricsRecycler.adapter = app.libre.ui.adapters.SyncedLyricsAdapter(plainLines, isPlainMode = true) {}
                     binding.lyricsRecycler.clearOnScrollListeners()
                     binding.lyricsRecycler.visibility = android.view.View.VISIBLE
                     binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
                     binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
-                    binding.lyricsRecycler.post {
-                        val r = _binding?.lyricsRecycler ?: return@post
-                        if (r.width > 0 && r.height > 0) {
-                            r.measure(
-                                android.view.View.MeasureSpec.makeMeasureSpec(r.width, android.view.View.MeasureSpec.EXACTLY),
-                                android.view.View.MeasureSpec.makeMeasureSpec(r.height, android.view.View.MeasureSpec.EXACTLY)
-                            )
-                            r.layout(r.left, r.top, r.right, r.bottom)
-                        }
-                    }
+                    forceLyricsRecyclerLayout(syncToPlayer = false)
                 } else {
                     binding.noLyricsLayout.visibility = android.view.View.VISIBLE
                     binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
@@ -1266,60 +1247,21 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         }
     }
 
-    private fun parseLrc(lrcText: String): List<SyncedLine> {
-        val lines = mutableListOf<SyncedLine>()
-        if (lrcText.contains("start_ms:") || lrcText.contains("start_ms :")) {
-            var currentText = ""
-            var currentStartMs: Long? = null
-            lrcText.split("\n").forEach { line ->
-                val trimmed = line.trim()
-                if (trimmed.startsWith("- text:") || trimmed.startsWith("text:")) {
-                    val textVal = trimmed.substringAfter("text:").trim().removeSurrounding("\"").removeSurrounding("'")
-                    currentText = textVal
-                } else if (trimmed.startsWith("start_ms:") || trimmed.startsWith("start_ms :")) {
-                    val msVal = trimmed.substringAfter("start_ms:").trim().toLongOrNull()
-                    currentStartMs = msVal
-                }
-                val startMs = currentStartMs
-                if (startMs != null) {
-                    lines.add(SyncedLine(startMs, currentText))
-                    currentText = ""
-                    currentStartMs = null
-                }
+    private fun forceLyricsRecyclerLayout(syncToPlayer: Boolean) {
+        val b = _binding ?: return
+        b.lyricsRecycler.post {
+            val r = _binding?.lyricsRecycler ?: return@post
+            if (r.width > 0 && r.height > 0) {
+                r.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(r.width, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(r.height, android.view.View.MeasureSpec.EXACTLY)
+                )
+                r.layout(r.left, r.top, r.right, r.bottom)
             }
-        } else {
-            // Parse global offset if present, e.g. [offset:500] or [offset:-300]
-            val offsetRegex = Regex("""\[offset:\s*([+-]?\d+)\]""", RegexOption.IGNORE_CASE)
-            val offsetMs = offsetRegex.find(lrcText)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-
-            val timeTagRegex = Regex("""\[(\d+):(\d+)(?:\.(\d+))?\]""")
-            lrcText.split("\n").forEach { rawLine ->
-                val line = rawLine.trim()
-                if (line.isEmpty() || line.startsWith("[ti:") || line.startsWith("[ar:") || line.startsWith("[al:") || line.startsWith("[by:") || line.startsWith("[offset:")) {
-                    return@forEach
-                }
-
-                val matches = timeTagRegex.findAll(line).toList()
-                if (matches.isNotEmpty()) {
-                    val text = line.replace(timeTagRegex, "").trim()
-                    matches.forEach { match ->
-                        val min = match.groupValues[1].toLongOrNull() ?: 0L
-                        val sec = match.groupValues[2].toLongOrNull() ?: 0L
-                        val msStr = match.groupValues[3]
-                        var ms = msStr.toLongOrNull() ?: 0L
-                        ms = when (msStr.length) {
-                            1 -> ms * 100
-                            2 -> ms * 10
-                            3 -> ms
-                            else -> msStr.take(3).toLongOrNull() ?: 0L
-                        }
-                        val timeMs = ((min * 60 + sec) * 1000 + ms + offsetMs).coerceAtLeast(0L)
-                        lines.add(SyncedLine(timeMs, text))
-                    }
-                }
+            if (syncToPlayer) {
+                updateActiveLyricsLine(playerController?.currentPosition ?: 0L)
             }
         }
-        return lines.sortedBy { it.timeMs }
     }
 
     private fun updateActiveLyricsLine(positionMs: Long) {
@@ -1333,7 +1275,6 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                 break
             }
         }
-        android.util.Log.d("AudioPlayerLyrics", "positionMs: $positionMs, activeIndex: $activeIndex, currentPosition: ${adapter.currentPosition}")
         if (isUserScrollingLyrics) {
             if (activeIndex != -1 && adapter.currentPosition != activeIndex) {
                 adapter.currentPosition = activeIndex
@@ -1342,112 +1283,14 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         }
         if (activeIndex != -1 && adapter.currentPosition != activeIndex) {
             adapter.currentPosition = activeIndex
-            val smoothScroller = CenterSmoothScroller(binding.lyricsRecycler.context).apply {
+            val smoothScroller = app.libre.ui.adapters.CenterSmoothScroller(binding.lyricsRecycler.context).apply {
                 targetPosition = activeIndex
             }
             binding.lyricsRecycler.layoutManager?.startSmoothScroll(smoothScroller)
         }
     }
 
-    class CenterSmoothScroller(context: android.content.Context) : androidx.recyclerview.widget.LinearSmoothScroller(context) {
-        override fun calculateDtToFit(viewStart: Int, viewEnd: Int, boxStart: Int, boxEnd: Int, snapPreference: Int): Int {
-            return (boxStart + (boxEnd - boxStart) / 2) - (viewStart + (viewEnd - viewStart) / 2)
-        }
-
-        override fun calculateSpeedPerPixel(displayMetrics: android.util.DisplayMetrics): Float {
-            return 80f / displayMetrics.densityDpi
-        }
-    }
-
-    data class SyncedLine(val timeMs: Long, val text: String)
-
-    class SyncedLyricsAdapter(
-        private val lines: List<SyncedLine>,
-        private val isPlainMode: Boolean = false,
-        private val onLineClick: (SyncedLine) -> Unit
-    ) : androidx.recyclerview.widget.RecyclerView.Adapter<SyncedLyricsAdapter.ViewHolder>() {
-
-        companion object {
-            private const val PAYLOAD_ACTIVE = "payload_active"
-        }
-
-        var currentPosition: Int = -1
-            set(value) {
-                if (field != value) {
-                    val old = field
-                    field = value
-                    if (old in lines.indices) notifyItemChanged(old, PAYLOAD_ACTIVE)
-                    if (value in lines.indices) notifyItemChanged(value, PAYLOAD_ACTIVE)
-                }
-            }
-
-        override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): ViewHolder {
-            val textView = android.widget.TextView(parent.context).apply {
-                layoutParams = android.view.ViewGroup.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-                setPadding(40, 22, 40, 22)
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-                textSize = 20f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                setLineSpacing(0f, 1.3f)
-            }
-            return ViewHolder(textView)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
-            if (payloads.isNotEmpty()) {
-                val isCurrent = (position == currentPosition)
-                applyLineState(holder, isCurrent, animate = true)
-            } else {
-                super.onBindViewHolder(holder, position, payloads)
-            }
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val line = lines[position]
-            holder.textView.text = line.text
-
-            val isCurrent = (position == currentPosition)
-            applyLineState(holder, isCurrent, animate = false)
-
-            holder.textView.setOnClickListener {
-                holder.textView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                onLineClick(line)
-            }
-        }
-
-        private fun applyLineState(holder: ViewHolder, isCurrent: Boolean, animate: Boolean) {
-            val context = holder.textView.context
-            val activeColor = ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurface)
-            if (isPlainMode) {
-                holder.textView.typeface = android.graphics.Typeface.DEFAULT
-                holder.textView.setTextColor(activeColor)
-                holder.textView.textSize = 18f
-                holder.textView.alpha = 0.9f
-                holder.textView.scaleX = 1.0f
-                holder.textView.scaleY = 1.0f
-                return
-            }
-            val inactiveColor = ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant)
-
-            val targetAlpha = if (isCurrent) 1.0f else 0.38f
-            val targetColor = if (isCurrent) activeColor else inactiveColor
-
-            holder.textView.animate().cancel()
-            holder.textView.setTextColor(targetColor)
-            holder.textView.alpha = targetAlpha
-            holder.textView.scaleX = 1.0f
-            holder.textView.scaleY = 1.0f
-        }
-
-        override fun getItemCount(): Int = lines.size
-
-        class ViewHolder(val textView: android.widget.TextView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(textView)
-    }
-
     companion object {
-        private val parsedLyricsMemoryCache = android.util.LruCache<String, List<SyncedLine>>(100)
+        private val parsedLyricsMemoryCache = android.util.LruCache<String, List<app.libre.lyrics.SyncedLine>>(100)
     }
 }

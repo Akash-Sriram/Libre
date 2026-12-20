@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.os.Bundle
 import android.util.Log
 import androidx.fragment.app.DialogFragment
+import androidx.lifecycle.lifecycleScope
 import app.libre.R
 import app.libre.api.PlaylistsHelper
 import app.libre.constants.IntentData
@@ -12,7 +13,6 @@ import app.libre.extensions.toastFromMainDispatcher
 import app.libre.obj.PipedImportPlaylist
 import app.libre.util.TextUtils
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -33,7 +33,7 @@ class ImportTempPlaylistDialog : DialogFragment() {
             .setPositiveButton(R.string.okay) { _, _ ->
                 val context = requireContext().applicationContext
 
-                CoroutineScope(Dispatchers.IO).launch {
+                requireActivity().lifecycleScope.launch(Dispatchers.IO) {
                     try {
                         val playlist = PipedImportPlaylist(
                             name = title,

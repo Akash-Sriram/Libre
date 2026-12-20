@@ -8,7 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
-import app.libre.ui.dialogs.ShareDialog
+import app.libre.helpers.ShareHelper
 import app.libre.ui.fragments.SearchResultFragmentArgs
 import app.libre.ui.models.sources.SearchPagingSource
 import app.libre.util.TextUtils
@@ -32,7 +32,7 @@ class SearchResultViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             }
         }
         TextUtils.getVideoIdFromUri(uri)?.let { videoId ->
-            "${ShareDialog.YOUTUBE_FRONTEND_URL}/watch?v=$videoId"
+            "${ShareHelper.YOUTUBE_FRONTEND_URL}/watch?v=$videoId"
         } ?: args.query
     }
 

@@ -64,7 +64,7 @@ class MainSettings : BasePreferenceFragment() {
     private val getBackupFile =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri == null) return@registerForActivityResult
-            CoroutineScope(Dispatchers.IO).launch {
+            lifecycleScope.launch(Dispatchers.IO) {
                 BackupHelper.restoreAdvancedBackup(requireContext().applicationContext, uri)
                 withContext(Dispatchers.Main) {
                     runCatching {

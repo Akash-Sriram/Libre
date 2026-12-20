@@ -7,7 +7,7 @@ import app.libre.ui.adapters.OfflineGroupEntry
 import java.io.File
 import java.util.Locale
 
-enum class OfflinePivot { HOME, TRACKS, ALBUMS, ARTISTS, FOLDERS, GENRES, YEARS, RECENT, LOCAL_ONLY }
+enum class OfflinePivot { HOME, TRACKS, ALBUMS, ARTISTS, FOLDERS, GENRES, YEARS, FAVORITES, RECENT, LOCAL_ONLY }
 
 enum class OfflineSortOrder { TITLE_AZ, DATE_ADDED_DESC, ARTIST_AZ, ALBUM_AZ, YEAR_DESC, DURATION_DESC }
 
@@ -106,10 +106,10 @@ object OfflineLibraryHelper {
                 }
                 OfflinePivot.YEARS -> {
                     val rawYear = tags?.year?.trim().orEmpty()
-                    val year = Regex("""\d{4}""").find(rawYear)?.value ?: "Unknown Year"
+                    val year = YEAR_FOUR_DIGIT_REGEX.find(rawYear)?.value ?: "Unknown Year"
                     addTrackToGroup(year, year, item, trackKey)
                 }
-                OfflinePivot.HOME, OfflinePivot.TRACKS, OfflinePivot.RECENT, OfflinePivot.LOCAL_ONLY -> Unit
+                OfflinePivot.HOME, OfflinePivot.TRACKS, OfflinePivot.RECENT, OfflinePivot.LOCAL_ONLY, OfflinePivot.FAVORITES -> Unit
             }
         }
 
@@ -177,7 +177,8 @@ object OfflineLibraryHelper {
         curatedIds: Set<String>,
         modifiedTimestamps: Map<String, Long>,
         rawQuery: String?,
-        searchHaystacks: Map<String, String>? = null
+        searchHaystacks: Map<String, String>? = null,
+        playStats: Map<String, LocalPlayStats> = emptyMap()
     ): List<StreamItem> {
         var result = tracks
         if (selectedGroup != null) {
@@ -200,6 +201,9 @@ object OfflineLibraryHelper {
                     val vid = item.url.orEmpty().toID()
                     val clean = vid.substringBefore("?")
                     clean !in curatedIds && vid !in curatedIds
+                }
+                OfflinePivot.FAVORITES -> result.filter { item ->
+                    playStats[item.url.orEmpty().toID()]?.isFavorite == true
                 }
                 else -> result
             }
@@ -348,15 +352,84 @@ object OfflineLibraryHelper {
     fun buildDecadeMix(tracks: List<StreamItem>): List<StreamItem> {
         val byDecade = linkedMapOf<Int, MutableList<StreamItem>>()
         for (item in tracks) {
-            val vid = item.url.orEmpty().toID()
-            val rawYear = item.uploadedDate?.takeIf { it.isNotBlank() }
-                ?: LocalAudioMatcher.tagCache[vid]?.year.orEmpty()
-            val year = YEAR_FOUR_DIGIT_REGEX.find(rawYear)?.value?.toIntOrNull() ?: continue
+            val year = extractYear(item) ?: continue
             val decade = (year / 10) * 10
             byDecade.getOrPut(decade) { mutableListOf() }.add(item)
         }
         val eligible = byDecade.values.filter { it.size >= 5 }.ifEmpty { byDecade.values.toList() }
         val picked = eligible.randomOrNull() ?: tracks
         return app.libre.util.PlayingQueue.smartShuffleList(picked)
+    }
+
+    /**
+     * Builds an Instant Mix ("Play Similar") starting with [seedTrack], scoring candidate
+     * tracks by shared artist, genre, release era (±5 years / same decade), and [playStats].
+     */
+    fun buildInstantMix(
+        seedTrack: StreamItem,
+        allTracks: List<StreamItem>,
+        playStats: Map<String, LocalPlayStats>,
+        limit: Int = 50
+    ): List<StreamItem> {
+        val seedId = seedTrack.url.orEmpty().toID()
+        val seedArtists = LocalArtistFormatter.splitArtists(seedTrack.uploaderName)
+            .map { it.lowercase() }
+            .toSet()
+        val seedYear = extractYear(seedTrack)
+        val seedGenre = LocalAudioMatcher.tagCache[seedId]?.genre?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+        val candidates = allTracks.filter { it.url.orEmpty().toID() != seedId }
+        if (candidates.isEmpty()) return listOf(seedTrack)
+
+        val scored = candidates.map { item ->
+            val vid = item.url.orEmpty().toID()
+            var score = 0
+            val itemArtists = LocalArtistFormatter.splitArtists(item.uploaderName)
+                .map { it.lowercase() }
+            if (seedArtists.isNotEmpty() && itemArtists.any { it in seedArtists }) {
+                score += 40
+            }
+            val itemGenre = LocalAudioMatcher.tagCache[vid]?.genre?.trim()?.lowercase()
+            if (seedGenre != null && itemGenre == seedGenre) {
+                score += 25
+            }
+            val itemYear = extractYear(item)
+            if (seedYear != null && itemYear != null) {
+                val diff = kotlin.math.abs(seedYear - itemYear)
+                when {
+                    diff <= 5 -> score += 20
+                    (seedYear / 10) == (itemYear / 10) -> score += 10
+                }
+            }
+            val st = playStats[vid]
+            if (st != null) {
+                if (st.isFavorite) score += 15
+                if (st.playCount > 0) score += minOf(st.playCount * 2, 12)
+                if (!st.isFavorite && st.skipCount > st.playCount + 1) score -= 20
+            }
+            item to score
+        }
+
+        val similar = scored
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .take(limit - 1)
+            .map { it.first }
+
+        val tail = if (similar.size >= 5) {
+            app.libre.util.PlayingQueue.smartShuffleList(similar)
+        } else {
+            val fallback = buildSmartTrackMix(candidates, playStats)
+                .filter { it.url.orEmpty().toID() !in similar.map { s -> s.url.orEmpty().toID() }.toSet() }
+            app.libre.util.PlayingQueue.smartShuffleList(similar) + fallback.take((limit - 1 - similar.size).coerceAtLeast(0))
+        }
+        return listOf(seedTrack) + tail
+    }
+
+    private fun extractYear(item: StreamItem): Int? {
+        val vid = item.url.orEmpty().toID()
+        val rawYear = item.uploadedDate?.takeIf { it.isNotBlank() }
+            ?: LocalAudioMatcher.tagCache[vid]?.year.orEmpty()
+        return YEAR_FOUR_DIGIT_REGEX.find(rawYear)?.value?.toIntOrNull()
     }
 }

@@ -10,6 +10,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.libre.R
 import app.libre.api.PlaylistsHelper
 import app.libre.constants.IntentData
+import app.libre.constants.PreferenceKeys
+import app.libre.helpers.PreferenceHelper
 import app.libre.databinding.FragmentAudioPlayerBinding
 import app.libre.databinding.FragmentLibraryBinding
 import app.libre.databinding.FragmentPlaylistBinding
@@ -37,6 +39,8 @@ class OfflinePlaylistAndUiPolishTest {
     @Before
     fun setUp() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        PreferenceHelper.initialize(app)
+        PreferenceHelper.putBoolean(PreferenceKeys.ONBOARDING_COMPLETED, true)
         val controller = Robolectric.buildService(OnlinePlayerService::class.java).create()
         service = controller.get()
         val intent = Intent(MediaLibraryService.SERVICE_INTERFACE).apply {

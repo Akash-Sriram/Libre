@@ -398,7 +398,7 @@ class MainActivity : AbstractPlayerHostActivity() {
             // if it's an audio only session, attempt to maximize the audio player or create a new one
             if (runOnAudioPlayerFragment { binding.playerMotionLayout.transitionToStart(); true }) return
 
-            val offlinePlayer = intent!!.getBooleanExtra(IntentData.offlinePlayer, false)
+            val offlinePlayer = intent?.getBooleanExtra(IntentData.offlinePlayer, false) ?: false
             NavigationHelper.openAudioPlayerFragment(this, offlinePlayer = offlinePlayer)
             return
         }

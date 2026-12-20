@@ -169,7 +169,7 @@ class AddToPlaylistDialog : ExpandedBottomSheet(R.layout.sheet_add_to_playlist) 
                     val fm = parentFragmentManager
                     dismiss()
 
-                    CoroutineScope(Dispatchers.IO).launch {
+                    requireActivity().lifecycleScope.launch(Dispatchers.IO) {
                         try {
                             PlaylistsHelper.addToPlaylist(playlist.id.toString(), *targetStreams.toTypedArray())
                             LocalPlaylistsCache.reload()

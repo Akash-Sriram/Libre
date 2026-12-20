@@ -42,7 +42,7 @@ class PlayingQueueAdapter(
             val localAlbum = app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(videoId, streamItem.title)
 
             val rawArtist = localArtist
-                ?: streamItem.uploaderName.orEmpty().replace(Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE), "").trim()
+                ?: app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
             val displayArtist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist).orEmpty()
             val displayAlbum = localAlbum ?: streamItem.albumName.orEmpty().trim()
 

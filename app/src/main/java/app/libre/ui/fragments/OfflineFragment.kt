@@ -147,7 +147,8 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                 app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.ARTISTS, R.string.offline_tab_artists, R.drawable.ic_person),
                 app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.FOLDERS, R.string.offline_tab_folders, R.drawable.ic_download_folder),
                 app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.GENRES, R.string.offline_browse_genres, R.drawable.ic_playlist),
-                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.YEARS, R.string.offline_browse_years, R.drawable.ic_history)
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.YEARS, R.string.offline_browse_years, R.drawable.ic_history),
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.FAVORITES, R.string.offline_section_favorites, R.drawable.ic_hearted)
             )
         ) { tile ->
             offlinePivot = tile.pivot
@@ -168,15 +169,17 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             val haystacks = trackSearchHaystacks
             val curated = curatedIds
             val timestamps = modifiedTimestamps
+            val statsSnapshot = playStatsMap
             if (snapshot.isEmpty()) return@setOnClickListener
 
             shuffleJob = viewLifecycleOwner.lifecycleScope.launch {
                 val (cleanedStart, queueItems) = withContext(Dispatchers.Default) {
                     val sourceTracks = if (activeGroup != null || !query.isNullOrBlank() ||
-                        activePivot == OfflinePivot.RECENT || activePivot == OfflinePivot.LOCAL_ONLY
+                        activePivot == OfflinePivot.RECENT || activePivot == OfflinePivot.LOCAL_ONLY ||
+                        activePivot == OfflinePivot.FAVORITES
                     ) {
                         OfflineLibraryHelper.filterTrackList(
-                            snapshot, activePivot, activeGroup, curated, timestamps, query, haystacks
+                            snapshot, activePivot, activeGroup, curated, timestamps, query, haystacks, statsSnapshot
                         )
                     } else {
                         snapshot
@@ -359,6 +362,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         OfflinePivot.FOLDERS -> getString(R.string.offline_tab_folders)
         OfflinePivot.GENRES -> getString(R.string.offline_browse_genres)
         OfflinePivot.YEARS -> getString(R.string.offline_browse_years)
+        OfflinePivot.FAVORITES -> getString(R.string.offline_section_favorites)
         else -> getString(R.string.offline_tab_tracks)
     }
 
@@ -566,7 +570,8 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                     curatedIds,
                     modifiedTimestamps,
                     query,
-                    trackSearchHaystacks
+                    trackSearchHaystacks,
+                    playStatsMap
                 )
                 val sortedList = if (offlinePivot == OfflinePivot.ALBUMS && activeGroup != null) {
                     baseList

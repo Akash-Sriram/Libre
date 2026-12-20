@@ -28,6 +28,9 @@ class LibraryFragmentTest {
 
     @Before
     fun setUp() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        app.libre.helpers.PreferenceHelper.initialize(ctx)
+        app.libre.helpers.PreferenceHelper.putBoolean(app.libre.constants.PreferenceKeys.ONBOARDING_COMPLETED, true)
         LocalAudioMatcher.clearForTesting()
         CollectTargetHelper.setTargetPlaylist(null, null)
     }

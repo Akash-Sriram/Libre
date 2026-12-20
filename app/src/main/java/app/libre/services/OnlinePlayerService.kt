@@ -62,7 +62,8 @@ open class OnlinePlayerService : AbstractPlayerService() {
      */
     private var streams: Streams? = null
 
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val serviceJob = kotlinx.coroutines.SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.IO + serviceJob)
 
     /*
     Current job that's loading a new video (the value is null if no video is loading at the moment).
@@ -458,6 +459,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
         isServiceRunning = false
         isActivelyPlayingAudio = false
         playCountJob?.cancel()
+        serviceJob.cancel()
         persistPlaybackSnapshot()
         super.onDestroy()
     }
