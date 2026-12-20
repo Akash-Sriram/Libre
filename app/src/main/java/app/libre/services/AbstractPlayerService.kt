@@ -491,9 +491,12 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
     }
 
     /**
-     * Stop the service when app is removed from the task manager.
+     * Keep active audio playback running when swiped from Recents; stop otherwise.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (isAudioOnlyPlayer && (exoPlayer?.isPlaying == true || exoPlayer?.playWhenReady == true)) {
+            return
+        }
         super.onTaskRemoved(rootIntent)
         onDestroy()
     }

@@ -170,6 +170,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            isActivelyPlayingAudio = isPlaying && isAudioOnlyPlayer
             if (isPlaying) {
                 schedulePlayCount(videoId)
             } else {
@@ -455,6 +456,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        isActivelyPlayingAudio = false
         playCountJob?.cancel()
         persistPlaybackSnapshot()
         super.onDestroy()
@@ -566,6 +568,10 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
         @Volatile
         var isOfflineSession: Boolean = false
+            private set
+
+        @Volatile
+        var isActivelyPlayingAudio: Boolean = false
             private set
     }
 

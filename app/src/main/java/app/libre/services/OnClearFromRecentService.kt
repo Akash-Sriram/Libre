@@ -23,6 +23,10 @@ class OnClearFromRecentService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (OnlinePlayerService.isServiceRunning && OnlinePlayerService.isActivelyPlayingAudio) {
+            stopSelf()
+            return
+        }
         BackgroundHelper.stopBackgroundPlay(this)
         nManager?.cancel(NotificationId.PLAYER_PLAYBACK.id)
         stopSelf()
