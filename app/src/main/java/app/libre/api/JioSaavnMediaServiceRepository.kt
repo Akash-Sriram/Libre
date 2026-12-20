@@ -228,10 +228,12 @@ class JioSaavnMediaServiceRepository : MediaServiceRepository {
     }
 
     override suspend fun getStreams(videoId: String): Streams {
-        val fullId = videoId.removePrefix("jsa_song_")
-        val underscoreIdx = fullId.indexOf('_')
-        val id = if (underscoreIdx != -1) fullId.substring(0, underscoreIdx) else fullId
-        val token = if (underscoreIdx != -1) fullId.substring(underscoreIdx + 1) else ""
+        val fullId = videoId.removePrefix("jsa_song_").removePrefix("jsa:")
+        val lastUnderscore = fullId.lastIndexOf('_')
+        // Only split PID_TOKEN when fullId is longer than a bare 8-char PID (PIDs like x2z_VPDG contain '_')
+        val hasTokenSplit = lastUnderscore > 0 && fullId.length > 10
+        val id = if (hasTokenSplit) fullId.substring(0, lastUnderscore) else fullId
+        val token = if (hasTokenSplit && lastUnderscore < fullId.lastIndex) fullId.substring(lastUnderscore + 1) else ""
 
         var song: JioSaavnOfficialSong? = null
         if (id.isNotEmpty()) {
@@ -344,130 +346,84 @@ class JioSaavnMediaServiceRepository : MediaServiceRepository {
     override suspend fun getChannelNextPage(channelId: String, nextPage: String): Channel =
         Channel(channelId, "JioSaavn", null, null, null, null, 0, false, emptyList(), emptyList())
 
-    override suspend fun getPlaylist(playlistId: String): Playlist {
-        var cleanPlaylistId = playlistId
-        var isAlbum = false
-        var isPlaylist = false
+    private fun upscaleThumb(raw: String?): String =
+        raw?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.").orEmpty()
 
-        if (cleanPlaylistId.startsWith("jsa_album_")) {
-            cleanPlaylistId = cleanPlaylistId.substring(10)
-            isAlbum = true
-        } else if (cleanPlaylistId.startsWith("jsa_playlist_")) {
-            cleanPlaylistId = cleanPlaylistId.substring(13)
-            isPlaylist = true
-        } else if (cleanPlaylistId.startsWith("jsa_")) {
-            cleanPlaylistId = cleanPlaylistId.substring(4)
-        }
-        
-        val underscoreIdx = cleanPlaylistId.indexOf('_')
-        val id = if (underscoreIdx != -1) cleanPlaylistId.substring(0, underscoreIdx) else cleanPlaylistId
-        val token = if (underscoreIdx != -1) cleanPlaylistId.substring(underscoreIdx + 1) else ""
-        val internalId = if (id.isNotEmpty()) id else cleanPlaylistId
-        val isNumeric = internalId.isNotEmpty() && internalId.all { it.isDigit() }
-
-        var title = "Unknown JioSaavn Playlist"
-        var description = ""
-        var thumbnail = ""
-        var uploader = "JioSaavn"
-        var songs = emptyList<JioSaavnOfficialSong>()
-
-        if (isAlbum) {
-            try {
-                val response = if (isNumeric) {
-                    api.getAlbumDetails(albumId = internalId)
-                } else {
-                    api.getAlbumDetailsByToken(token = internalId)
-                }
-                title = response.title ?: response.name ?: title
-                description = "Album | Year: ${response.year ?: "Unknown"}"
-                thumbnail = response.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                uploader = response.artist ?: response.primaryArtists ?: uploader
-                songs = response.songs ?: emptyList()
-            } catch (e: Exception) {
-                if (token.isNotEmpty() && token != internalId) {
-                    val fallback = api.getAlbumDetailsByToken(token = token)
-                    title = fallback.title ?: fallback.name ?: title
-                    description = "Album | Year: ${fallback.year ?: "Unknown"}"
-                    thumbnail = fallback.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                    uploader = fallback.artist ?: fallback.primaryArtists ?: uploader
-                    songs = fallback.songs ?: emptyList()
-                } else throw e
-            }
-        } else if (isPlaylist) {
-            try {
-                val response = if (isNumeric) {
-                    api.getPlaylistDetails(listId = internalId)
-                } else {
-                    api.getPlaylistDetailsByToken(token = internalId)
-                }
-                title = response.title ?: response.name ?: title
-                thumbnail = response.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                songs = response.list ?: emptyList()
-            } catch (e: Exception) {
-                if (token.isNotEmpty() && token != internalId) {
-                    val fallback = api.getPlaylistDetailsByToken(token = token)
-                    title = fallback.title ?: fallback.name ?: title
-                    thumbnail = fallback.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                    songs = fallback.list ?: emptyList()
-                } else throw e
-            }
-        } else {
-            if (isNumeric) {
-                try {
-                    val response = api.getAlbumDetails(albumId = internalId)
-                    title = response.title ?: response.name ?: title
-                    description = "Album | Year: ${response.year ?: "Unknown"}"
-                    thumbnail = response.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                    uploader = response.artist ?: response.primaryArtists ?: uploader
-                    songs = response.songs ?: emptyList()
-                } catch (e: Exception) {
-                    android.util.Log.e("JioSaavn", "Error getting album details (numeric fallback) for id: $internalId", e)
-                    try {
-                        val response = api.getPlaylistDetails(listId = internalId)
-                        title = response.title ?: response.name ?: title
-                        thumbnail = response.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                        songs = response.list ?: emptyList()
-                    } catch (pe: Exception) {
-                        android.util.Log.e("JioSaavn", "Error getting playlist details (numeric fallback) for id: $internalId", pe)
-                    }
-                }
-            } else {
-                val targetToken = if (token.isNotEmpty()) token else cleanPlaylistId
-                try {
-                    val response = api.getAlbumDetailsByToken(token = targetToken)
-                    title = response.title ?: response.name ?: title
-                    description = "Album | Year: ${response.year ?: "Unknown"}"
-                    thumbnail = response.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                    uploader = response.artist ?: response.primaryArtists ?: uploader
-                    songs = response.songs ?: emptyList()
-                } catch (e: Exception) {
-                    android.util.Log.e("JioSaavn", "Error getting album details by token (non-numeric fallback) for id: $targetToken", e)
-                    try {
-                        val response = api.getPlaylistDetailsByToken(token = targetToken)
-                        title = response.title ?: response.name ?: title
-                        thumbnail = response.image?.replace("-150x150.", "-500x500.")?.replace("-50x50.", "-500x500.") ?: ""
-                        songs = response.list ?: emptyList()
-                    } catch (pe: Exception) {
-                        android.util.Log.e("JioSaavn", "Error getting playlist details by token (non-numeric fallback) for id: $targetToken", pe)
-                    }
-                }
-            }
-        }
-        
-        val streamItems = songs.map { it.toStreamItem() }
-        
+    private fun albumToPlaylist(album: JioSaavnOfficialAlbumResponse, playlistId: String): Playlist {
+        val streamItems = album.songs.orEmpty().map { it.toStreamItem() }
         return Playlist(
-            name = title,
-            description = description,
-            thumbnailUrl = thumbnail,
+            name = album.title ?: album.name ?: "Unknown JioSaavn Album",
+            description = "Album | Year: ${album.year ?: "Unknown"}",
+            thumbnailUrl = upscaleThumb(album.image),
             bannerUrl = null,
             nextpage = null,
-            uploader = uploader,
+            uploader = album.artist ?: album.primaryArtists ?: "JioSaavn",
             uploaderUrl = "/channel/$playlistId",
             uploaderAvatar = null,
             videos = streamItems.size,
             relatedStreams = streamItems
         )
+    }
+
+    private fun listToPlaylist(list: JioSaavnOfficialPlaylistResponse, playlistId: String): Playlist {
+        val streamItems = list.list.orEmpty().map { it.toStreamItem() }
+        return Playlist(
+            name = list.title ?: list.name ?: "Unknown JioSaavn Playlist",
+            description = "",
+            thumbnailUrl = upscaleThumb(list.image),
+            bannerUrl = null,
+            nextpage = null,
+            uploader = "JioSaavn",
+            uploaderUrl = "/channel/$playlistId",
+            uploaderAvatar = null,
+            videos = streamItems.size,
+            relatedStreams = streamItems
+        )
+    }
+
+    override suspend fun getPlaylist(playlistId: String): Playlist {
+        val (cleanId, isAlbum, isPlaylist) = when {
+            playlistId.startsWith("jsa_album_") -> Triple(playlistId.substring(10), true, false)
+            playlistId.startsWith("jsa_playlist_") -> Triple(playlistId.substring(13), false, true)
+            playlistId.startsWith("jsa_") -> Triple(playlistId.substring(4), false, false)
+            else -> Triple(playlistId, false, false)
+        }
+
+        val underscoreIdx = cleanId.indexOf('_')
+        val idPart = if (underscoreIdx != -1) cleanId.substring(0, underscoreIdx) else cleanId
+        val tokenPart = if (underscoreIdx != -1) cleanId.substring(underscoreIdx + 1) else ""
+        val internalId = idPart.ifEmpty { cleanId }
+        val isNumeric = internalId.isNotEmpty() && internalId.all { it.isDigit() }
+        val fallbackToken = tokenPart.takeIf { it.isNotEmpty() && it != internalId }
+
+        suspend fun fetchAlbum(): Playlist {
+            return try {
+                val res = if (isNumeric) api.getAlbumDetails(albumId = internalId)
+                else api.getAlbumDetailsByToken(token = internalId)
+                albumToPlaylist(res, playlistId)
+            } catch (e: Exception) {
+                if (fallbackToken != null) albumToPlaylist(api.getAlbumDetailsByToken(token = fallbackToken), playlistId)
+                else throw e
+            }
+        }
+
+        suspend fun fetchList(): Playlist {
+            return try {
+                val res = if (isNumeric) api.getPlaylistDetails(listId = internalId)
+                else api.getPlaylistDetailsByToken(token = internalId)
+                listToPlaylist(res, playlistId)
+            } catch (e: Exception) {
+                if (fallbackToken != null) listToPlaylist(api.getPlaylistDetailsByToken(token = fallbackToken), playlistId)
+                else throw e
+            }
+        }
+
+        return when {
+            isAlbum -> fetchAlbum()
+            isPlaylist -> fetchList()
+            else -> runCatching { fetchAlbum() }
+                .getOrElse { fetchList() }
+        }
     }
 
     override suspend fun getPlaylistNextPage(playlistId: String, nextPage: String): Playlist =

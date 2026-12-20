@@ -49,6 +49,7 @@
         <item name="loadingIndicatorStyle">@style/Widget.Material3.LoadingIndicator.Contained</item>
 
         <item name="materialAlertDialogTheme">@style/AlertDialogTheme</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.Libre.BottomSheetDialog</item>
     </style>
 
     <style name="SplashScreenTheme" parent="Theme.SplashScreen">
@@ -289,6 +290,28 @@
         <item name="colorSurfaceContainer">@android:color/black</item>
         <item name="popupMenuBackground">@drawable/pure_theme_popup_menu_background</item>
 
+    </style>
+
+    <style name="Theme.Libre.BottomSheetDialog" parent="Theme.Material3.DayNight.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.Libre.BottomSheet</item>
+        <item name="colorPrimary">#4EDAD5</item>
+        <item name="colorOnPrimary">#003735</item>
+        <item name="colorPrimaryContainer">#00504E</item>
+        <item name="colorOnPrimaryContainer">#8CF5EE</item>
+        <item name="colorSecondary">#B0CCCB</item>
+        <item name="colorOnSecondary">#1B3534</item>
+        <item name="colorSecondaryContainer">#324B4A</item>
+        <item name="colorOnSecondaryContainer">#CCE8E6</item>
+        <item name="colorSurface">#17191C</item>
+        <item name="colorOnSurface">#E0E3E3</item>
+        <item name="colorSurfaceVariant">#202428</item>
+        <item name="colorOnSurfaceVariant">#BFC9C8</item>
+        <item name="colorOutline">#899392</item>
+        <item name="colorSurfaceContainerLowest">#0D0E10</item>
+        <item name="colorSurfaceContainerLow">#17191C</item>
+        <item name="colorSurfaceContainer">#1B1D21</item>
+        <item name="colorSurfaceContainerHigh">#25282C</item>
+        <item name="colorSurfaceContainerHighest">#303439</item>
     </style>
 
 </resources>

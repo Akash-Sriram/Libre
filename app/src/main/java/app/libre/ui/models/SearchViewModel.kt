@@ -51,41 +51,6 @@ class SearchViewModel : ViewModel() {
         SearchDataType.HISTORY to filterHistoryItems(list, query, MAX_FILTERED_SEARCH_HISTORY)
     }
 
-    /**
-     * Immediate local track & playlist suggestions so typing filters instantly even offline
-     * or before debounced online suggestions arrive.
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val localSearchSuggestions = searchQuery.mapLatest { query ->
-        val q = query?.trim().orEmpty()
-        if (q.isEmpty()) return@mapLatest emptyList<String>()
-
-        val playlistNames = try {
-            DatabaseHolder.Database.localPlaylistsDao().getAll()
-                .asSequence()
-                .map { it.playlist.name }
-                .filter { LocalAudioMatcher.matchesFoldedQuery(it, q) }
-                .take(3)
-                .toList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-
-        val trackMatches = try {
-            LocalAudioMatcher.searchLocalTracks(q, limit = MAX_LOCAL_SUGGESTIONS)
-                .flatMap { track ->
-                    listOfNotNull(
-                        track.title?.takeIf { LocalAudioMatcher.matchesFoldedQuery(it, q) },
-                        track.uploaderName?.takeIf { LocalAudioMatcher.matchesFoldedQuery(it, q) }
-                    )
-                }
-        } catch (_: Exception) {
-            emptyList()
-        }
-
-        mergeSuggestionLists(playlistNames, trackMatches, emptyList(), MAX_LOCAL_SUGGESTIONS)
-    }
-
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     private val debouncedQuery = searchQuery.debounce(250)
 
@@ -105,21 +70,18 @@ class SearchViewModel : ViewModel() {
 
     private val combinedSuggestions = combine(
         searchQuery,
-        localSearchSuggestions,
         onlineSearchSuggestions
-    ) { query, localList, onlineList ->
+    ) { query, onlineList ->
         if (query.isNullOrBlank()) {
             SearchDataType.SUGGESTION to emptyList()
         } else {
-            val merged = mergeSuggestionLists(localList, onlineList, emptyList(), MAX_TOTAL_SUGGESTIONS)
+            val merged = mergeSuggestionLists(onlineList, emptyList(), emptyList(), MAX_TOTAL_SUGGESTIONS)
             SearchDataType.SUGGESTION to merged
         }
     }
 
     /**
-     * Get filtered search history and search suggestions combined. Both history and suggestion
-     * streams update concurrently so local/history matches appear immediately while online results
-     * merge in cleanly.
+     * Get filtered search history and online search suggestions cleanly separated from local files.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val searchSuggestions = merge(filteredSearchHistory, combinedSuggestions)
@@ -159,7 +121,6 @@ class SearchViewModel : ViewModel() {
 
     companion object {
         private const val MAX_FILTERED_SEARCH_HISTORY = 8
-        private const val MAX_LOCAL_SUGGESTIONS = 6
         private const val MAX_TOTAL_SUGGESTIONS = 14
 
         /**

@@ -11,8 +11,6 @@ import android.view.ViewTreeObserver
 import android.widget.ScrollView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.appcompat.content.res.AppCompatResources
-import androidx.appcompat.widget.SearchView
 import androidx.constraintlayout.motion.widget.Key
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.net.toUri
@@ -39,8 +37,6 @@ import app.libre.databinding.ActivityMainBinding
 import app.libre.db.DatabaseHelper
 import app.libre.db.obj.SearchHistoryItem
 import app.libre.enums.ImportFormat
-import app.libre.enums.SearchType
-import app.libre.extensions.anyChildFocused
 import app.libre.extensions.dpToPx
 import app.libre.extensions.toID
 import app.libre.helpers.ImportHelper
@@ -75,14 +71,7 @@ class MainActivity : AbstractPlayerHostActivity() {
     lateinit var navController: NavController
     private var startFragmentId = R.id.homeFragment
 
-    // search related stuff
-    private lateinit var searchView: SearchView
-    lateinit var searchItem: MenuItem
     private var destinationChangedListener: NavController.OnDestinationChangedListener? = null
-    private var savedSearchQuery: String? = null
-    private var shouldOpenSuggestions = true
-    private var isProgrammaticCollapse = false
-    private var currentSearchType: SearchType = SearchType.ONLINE
     private val searchViewModel: SearchViewModel by viewModels()
     private val playlistViewModel: PlaylistViewModel by viewModels()
     private val commonPlayerViewModel: CommonPlayerViewModel by viewModels()
@@ -119,59 +108,31 @@ class MainActivity : AbstractPlayerHostActivity() {
         }
     }
 
-    private val requestRecordAudio = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            openTrackRecognitionSheet()
-        } else {
-            com.google.android.material.snackbar.Snackbar.make(
-                binding.root,
-                "Microphone permission is required to identify music",
-                com.google.android.material.snackbar.Snackbar.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    fun openTrackRecognitionSheet(
-        title: String? = null,
-        artist: String? = null,
-        cover: String? = null,
-        album: String? = null,
-        localPath: String? = null
-    ) {
-        app.libre.ui.sheets.TrackRecognitionBottomSheet.newInstance(
-            title = title,
-            artist = artist,
-            cover = cover,
-            album = album,
-            localPath = localPath
-        ).show(supportFragmentManager, app.libre.ui.sheets.TrackRecognitionBottomSheet.TAG)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+
+        if (shouldLaunchOnboarding()) {
+            startActivity(Intent(this, OnboardingActivity::class.java))
+            finish()
+            return
+        }
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         binding.root.onSystemInsets { _, systemBarInsets ->
             commonPlayerViewModel.systemBarInsets.value = systemBarInsets
-            binding.root.viewTreeObserver.addOnGlobalLayoutListener(object :
-                ViewTreeObserver.OnGlobalLayoutListener {
-                override fun onGlobalLayout() {
-                    with(binding.appBarLayout) {
-                        setPadding(
-                            paddingLeft,
-                            systemBarInsets.top,
-                            paddingRight,
-                            paddingBottom
-                        )
-                    }
-                    binding.root.viewTreeObserver.removeOnGlobalLayoutListener(this)
+            with(binding.appBarLayout) {
+                if (paddingTop != systemBarInsets.top) {
+                    setPadding(
+                        paddingLeft,
+                        systemBarInsets.top,
+                        paddingRight,
+                        paddingBottom
+                    )
                 }
-            })
+            }
         }
 
         // set the action bar for the activity
@@ -195,13 +156,6 @@ class MainActivity : AbstractPlayerHostActivity() {
         binding.toolbar.setOnClickListener {
             if (isPlayerExpanded()) return@setOnClickListener
             clearSearchViewFocus()
-            if (this::searchItem.isInitialized && searchItem.isActionViewExpanded) {
-                isProgrammaticCollapse = true
-                shouldOpenSuggestions = false
-                searchItem.collapseActionView()
-                shouldOpenSuggestions = true
-                isProgrammaticCollapse = false
-            }
             val currentDest = navController.currentDestination?.id
             if (currentDest == R.id.searchResultFragment || currentDest == R.id.searchFragment) {
                 navController.popBackStack(R.id.searchFragment, true)
@@ -231,6 +185,26 @@ class MainActivity : AbstractPlayerHostActivity() {
         app.libre.helpers.WifiSyncHelper.start(applicationContext)
     }
 
+    private fun shouldLaunchOnboarding(): Boolean {
+        if (PreferenceHelper.getBoolean(PreferenceKeys.ONBOARDING_COMPLETED, false)) {
+            return false
+        }
+        val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            android.Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        val alreadyGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            audioPerm
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (alreadyGranted) {
+            PreferenceHelper.putBoolean(PreferenceKeys.ONBOARDING_COMPLETED, true)
+            return false
+        }
+        return true
+    }
+
     private fun checkAndRequestInitialPermissions() {
         val missingPermissions = mutableListOf<String>()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -245,10 +219,6 @@ class MainActivity : AbstractPlayerHostActivity() {
                 missingPermissions.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
             }
         }
-        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            missingPermissions.add(android.Manifest.permission.RECORD_AUDIO)
-        }
-
         if (missingPermissions.isNotEmpty()) {
             requestInitialPermissions.launch(missingPermissions.toTypedArray())
         } else {
@@ -307,28 +277,6 @@ class MainActivity : AbstractPlayerHostActivity() {
         super.invalidateMenu()
     }
 
-    fun triggerTrackRecognition() {
-        if (androidx.core.content.ContextCompat.checkSelfPermission(
-                this,
-                android.Manifest.permission.RECORD_AUDIO
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            openTrackRecognitionSheet()
-        } else {
-            requestRecordAudio.launch(android.Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            R.id.action_recognize_music -> {
-                triggerTrackRecognition()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
-
     fun transitionToolbarColor(toColor: Int, durationMs: Long = 250L) {
         val currentDrawable = binding.appBarLayout.background
         val fromColor = if (currentDrawable is android.graphics.drawable.ColorDrawable) {
@@ -350,55 +298,13 @@ class MainActivity : AbstractPlayerHostActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        // Inflate the menu; this adds items to the action bar if it is present.
         menuInflater.inflate(R.menu.action_bar, menu)
 
-        // stuff for the search in the topBar
-        val searchItem = menu.findItem(R.id.action_search)
-        this.searchItem = searchItem
-        searchView = searchItem.actionView as SearchView
-        
-        val searchAutoComplete = searchView.findViewById<androidx.appcompat.widget.SearchView.SearchAutoComplete>(androidx.appcompat.R.id.search_src_text)
-        searchAutoComplete?.hint = getString(R.string.search_hint)
-        searchAutoComplete?.textSize = 15f
-        searchAutoComplete?.setPadding(12f.dpToPx(), 0, 8f.dpToPx(), 0)
-        searchAutoComplete?.setTextColor(ThemeHelper.getThemeColor(this, com.google.android.material.R.attr.colorOnSurface))
-        searchAutoComplete?.setHintTextColor(ThemeHelper.getThemeColor(this, com.google.android.material.R.attr.colorOutline))
-
-        val searchPlate = searchView.findViewById<View>(androidx.appcompat.R.id.search_plate)
-        searchPlate?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        val submitArea = searchView.findViewById<View>(androidx.appcompat.R.id.submit_area)
-        submitArea?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-
-        searchView.background = AppCompatResources.getDrawable(this, R.drawable.search_bar_bg)
-        
-        val searchCloseButton = searchView.findViewById<android.widget.ImageView>(androidx.appcompat.R.id.search_close_btn)
-        searchCloseButton?.setImageResource(R.drawable.ic_close)
-        searchCloseButton?.imageTintList = android.content.res.ColorStateList.valueOf(
-            ThemeHelper.getThemeColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant)
-        )
-        searchCloseButton?.setPadding(6f.dpToPx(), 6f.dpToPx(), 6f.dpToPx(), 6f.dpToPx())
-        
-        val innerSearchIcon = searchView.findViewById<android.widget.ImageView>(androidx.appcompat.R.id.search_mag_icon)
-        innerSearchIcon?.setImageDrawable(null)
-        innerSearchIcon?.visibility = View.GONE
-
-        // automatically set a different search icon in the playlists
         destinationChangedListener?.let { navController.removeOnDestinationChangedListener(it) }
         val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
-            currentSearchType = when (destination.id) {
-                R.id.playlistFragment, R.id.offlineFragment, R.id.homeFragment -> SearchType.PLAYLIST
-                else -> SearchType.ONLINE
+            if (destination.id != R.id.homeFragment) {
+                playlistViewModel.setQuery(null)
             }
-            // clear query in unused page so that they're reset when visiting the page the next time
-            if (currentSearchType != SearchType.PLAYLIST) playlistViewModel.setQuery(null)
-
-            val searchIconResource = when (currentSearchType) {
-                SearchType.PLAYLIST -> R.drawable.ic_playlist_search
-                SearchType.ONLINE -> R.drawable.ic_search
-            }
-
-            searchItem.setIcon(searchIconResource)
 
             val isEdgeToEdgeScreen = destination.id in setOf(
                 R.id.homeFragment,
@@ -406,43 +312,16 @@ class MainActivity : AbstractPlayerHostActivity() {
                 R.id.searchResultFragment
             )
             binding.appBarLayout.visibility = if (isEdgeToEdgeScreen) View.GONE else View.VISIBLE
-            commonPlayerViewModel.bottomNavOffsetPx.value = 0
-
-            // Edge-to-edge screens own their dedicated search bars; never expand/focus the
-            // hidden legacy toolbar SearchView there or it steals focus/IME from the active input.
-            if (isEdgeToEdgeScreen) {
-                searchItem.isVisible = false
-                if (searchItem.isActionViewExpanded) {
-                    isProgrammaticCollapse = true
-                    shouldOpenSuggestions = false
-                    searchItem.collapseActionView()
-                    shouldOpenSuggestions = true
-                    isProgrammaticCollapse = false
-                }
-            } else if (isSearchInProgress()) {
-                searchItem.isVisible = true
-                if (!searchItem.isActionViewExpanded) {
-                    shouldOpenSuggestions = false
-                    searchItem.expandActionView()
-                    shouldOpenSuggestions = true
-                    if (destination.id == R.id.searchResultFragment) {
-                        searchView.post {
-                            searchView.clearFocus()
-                            val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-                            imm.hideSoftInputFromWindow(searchView.windowToken, 0)
-                        }
+            if (!isEdgeToEdgeScreen) {
+                val topInset = commonPlayerViewModel.systemBarInsets.value?.top ?: 0
+                if (topInset > 0 && binding.appBarLayout.paddingTop != topInset) {
+                    with(binding.appBarLayout) {
+                        setPadding(paddingLeft, topInset, paddingRight, paddingBottom)
                     }
                 }
-            } else {
-                searchItem.isVisible = currentSearchType == SearchType.PLAYLIST
-                if (searchItem.isActionViewExpanded) {
-                    isProgrammaticCollapse = true
-                    shouldOpenSuggestions = false
-                    searchItem.collapseActionView()
-                    shouldOpenSuggestions = true
-                    isProgrammaticCollapse = false
-                }
+                binding.appBarLayout.requestLayout()
             }
+            commonPlayerViewModel.bottomNavOffsetPx.value = 0
 
             if (!isEdgeToEdgeScreen) {
                 binding.toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
@@ -459,170 +338,15 @@ class MainActivity : AbstractPlayerHostActivity() {
             }
 
             menu.findItem(R.id.action_settings)?.isVisible = false
-            menu.findItem(R.id.action_recognize_music)?.isVisible = false
         }
         destinationChangedListener = listener
         navController.addOnDestinationChangedListener(listener)
-
-        searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(query: String): Boolean {
-                searchView.clearFocus()
-
-                // playlist and download search don't do anything on submit
-                // as they search while typing
-                if (currentSearchType != SearchType.ONLINE) return true
-
-                // handle inserted YouTube-like URLs and directly open the referenced
-                // channel, playlist or video instead of showing search results
-                if (query.toHttpUrlOrNull() != null) {
-                    val queryIntent = IntentHelper.resolveType(query.toUri())
-
-                    val didNavigate = navigateToMediaByIntent(queryIntent) {
-                        navController.popBackStack(R.id.searchFragment, true)
-                        searchItem.collapseActionView()
-                    }
-                    if (didNavigate) return true
-                }
-
-                navController.navigate(NavDirections.showSearchResults(query))
-
-                addSearchQueryToHistory(query)
-
-                return true
-            }
-
-            override fun onQueryTextChange(newText: String?): Boolean {
-                if (currentSearchType == SearchType.PLAYLIST) {
-                    playlistViewModel.setQuery(newText)
-                    return true
-                }
-
-                if (!shouldOpenSuggestions) return true
-
-                // Prevent navigation when search view is collapsed
-                if (searchView.isIconified) {
-                    return true
-                }
-
-                // prevent malicious navigation when the search view is getting collapsed
-                // Note: playlistFragment is excluded because it uses in-place filtering via playlistViewModel
-                val destIds = listOf(
-                    R.id.searchResultFragment,
-                    R.id.channelFragment
-                )
-                if (navController.currentDestination?.id in destIds) {
-                    return false
-                }
-
-                if (navController.currentDestination?.id != R.id.searchFragment) {
-                    navController.navigate(
-                        R.id.searchFragment,
-                        Bundle().apply { putString(IntentData.query, newText) }
-                    )
-                } else {
-                    searchViewModel.setQuery(newText)
-                }
-
-                return true
-            }
-        })
-
-        searchItem.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
-            override fun onMenuItemActionExpand(item: MenuItem): Boolean {
-                if (currentSearchType == SearchType.ONLINE && !isSearchInProgress()) {
-                    searchViewModel.setQuery(null)
-                    navController.navigate(R.id.openSearch)
-                }
-                item.setShowAsAction(
-                    MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW
-                )
-                searchView.isIconified = false
-                menu.findItem(R.id.action_settings)?.isVisible = false
-                menu.findItem(R.id.action_recognize_music)?.isVisible = false
-                val destId = navController.currentDestination?.id
-                if (destId !in setOf(R.id.homeFragment, R.id.searchFragment, R.id.searchResultFragment)) {
-                    searchView.post {
-                        searchView.requestFocus()
-                        androidx.core.view.WindowCompat.getInsetsController(window, searchAutoComplete).show(androidx.core.view.WindowInsetsCompat.Type.ime())
-                    }
-                }
-                return true
-            }
-
-            override fun onMenuItemActionCollapse(item: MenuItem): Boolean {
-                val isPlayerExpanded = runOnAudioPlayerFragment {
-                    if (binding.playerMotionLayout.progress < 0.95f) {
-                        binding.audioPlayerContainer.isClickable = false
-                        binding.playerMotionLayout.setTransition(R.id.start, R.id.end)
-                        binding.playerMotionLayout.setTransitionDuration(350)
-                        binding.playerMotionLayout.transitionToEnd()
-                        this@MainActivity.commonPlayerViewModel.isMiniPlayerVisible.value = true
-                        minimizePlayerContainerLayout()
-                        requestOrientationChange()
-                        true
-                    } else false
-                } || runOnPlayerFragment {
-                    if (binding.playerMotionLayout.progress < 0.95f) {
-                        binding.playerMotionLayout.setTransition(R.id.start, R.id.end)
-                        binding.playerMotionLayout.setTransitionDuration(350)
-                        binding.playerMotionLayout.transitionToEnd()
-                        commonPlayerViewModel.isMiniPlayerVisible.value = true
-                        minimizePlayerContainerLayout()
-                        requestOrientationChange()
-                        true
-                    } else false
-                }
-
-                if (isPlayerExpanded) {
-                    return false
-                }
-
-                item.isVisible = currentSearchType == SearchType.PLAYLIST
-                if (!isProgrammaticCollapse) {
-                    val currentDest = navController.currentDestination?.id
-                    if (currentDest == R.id.searchFragment || currentDest == R.id.searchResultFragment) {
-                        navController.popBackStack(R.id.searchFragment, true)
-                    }
-                }
-                val isLibraryScreen = navController.currentDestination?.id == R.id.libraryFragment
-                menu.findItem(R.id.action_settings)?.isVisible = isLibraryScreen
-                menu.findItem(R.id.action_recognize_music)?.isVisible = isLibraryScreen
-                return true
-            }
-        })
-
-        // handle search queries passed by the intent
-        if (savedSearchQuery != null) {
-            searchItem.expandActionView()
-            searchView.setQuery(savedSearchQuery, true)
-            savedSearchQuery = null
-        }
-
-        // Fix state restoration bug: forcefully collapse the action view if not in search
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            if (!isSearchInProgress() && searchItem.isActionViewExpanded) {
-                isProgrammaticCollapse = true
-                searchItem.collapseActionView()
-                isProgrammaticCollapse = false
-            }
-        }
 
         return super.onCreateOptionsMenu(menu)
     }
 
     /**
-     * Update the query text in the search bar without opening the search suggestions
-     */
-    fun setQuerySilent(query: String) {
-        if (!this::searchView.isInitialized) return
-
-        shouldOpenSuggestions = false
-        searchView.setQuery(query, false)
-        shouldOpenSuggestions = true
-    }
-
-    /**
-     * Submits an online search query directly into [SearchResultFragment] without requiring the legacy ActionBar SearchView.
+     * Submits an online search query directly into [SearchResultFragment].
      */
     fun submitOnlineSearch(query: String) {
         val trimmed = query.trim()
@@ -684,130 +408,10 @@ class MainActivity : AbstractPlayerHostActivity() {
 
         // Get saved search query if available
         intent?.getStringExtra(IntentData.query)?.let { query ->
-            if (::searchItem.isInitialized && ::searchView.isInitialized) {
-                searchItem.expandActionView()
-                searchView.setQuery(query, true)
-            } else {
-                savedSearchQuery = query
-            }
+            binding.root.post { submitOnlineSearch(query) }
         }
 
 
-
-        if (intent?.getBooleanExtra(EXTRA_AUTOPLAY_RECOGNITION, false) == true) {
-            val recTitle = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_TITLE)
-            val recArtist = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_ARTIST)
-            val recLocalPath = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_LOCAL_PATH)
-
-            intent?.removeExtra(EXTRA_AUTOPLAY_RECOGNITION)
-
-            if (!recLocalPath.isNullOrBlank()) {
-                val isOff = recLocalPath.startsWith("/") || recLocalPath.contains("\\")
-                app.libre.helpers.NavigationHelper.navigateVideo(
-                    context = this,
-                    playerData = app.libre.parcelable.PlayerData(
-                        videoId = recLocalPath,
-                        isOffline = isOff
-                    ),
-                    audioOnlyPlayerRequested = true
-                )
-            } else if (!recTitle.isNullOrBlank() && !recArtist.isNullOrBlank()) {
-                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    // 1. Check local offline file
-                    val local = app.libre.helpers.LocalAudioMatcher.getLocalPathByTitle(recTitle, recArtist)
-                    if (!local.isNullOrBlank()) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            app.libre.helpers.NavigationHelper.navigateVideo(
-                                context = this@MainActivity,
-                                playerData = app.libre.parcelable.PlayerData(
-                                    videoId = local,
-                                    isOffline = true
-                                ),
-                                audioOnlyPlayerRequested = true
-                            )
-                        }
-                        return@launch
-                    }
-
-                    // 2. Check local playlist match
-                    val playlistMatch = app.libre.helpers.LocalAudioMatcher.findPlaylistVideoId(recTitle, recArtist)
-                    if (!playlistMatch.isNullOrBlank()) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            val isOff = playlistMatch.startsWith("/") || playlistMatch.contains("\\")
-                            app.libre.helpers.NavigationHelper.navigateVideo(
-                                context = this@MainActivity,
-                                playerData = app.libre.parcelable.PlayerData(
-                                    videoId = playlistMatch,
-                                    isOffline = isOff
-                                ),
-                                audioOnlyPlayerRequested = true
-                            )
-                        }
-                        return@launch
-                    }
-
-                    // 3. Try studio master
-                    val master = app.libre.api.YtMusicApi.resolveStudioMaster(recTitle, recArtist)
-                    if (master != null) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            app.libre.helpers.NavigationHelper.navigateVideo(
-                                context = this@MainActivity,
-                                playerData = app.libre.parcelable.PlayerData(
-                                    videoId = master.url.orEmpty(),
-                                    isOffline = false,
-                                    source = "ytm"
-                                ),
-                                audioOnlyPlayerRequested = true
-                            )
-                        }
-                        return@launch
-                    }
-
-                    // 4. Try search fallback
-                    try {
-                        val search = app.libre.api.MediaServiceRepository.instance.getSearchResults("$recTitle $recArtist", "all")
-                        val firstStream = search.items.filterIsInstance<app.libre.api.obj.StreamItem>().firstOrNull()
-                        if (firstStream != null) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                app.libre.helpers.NavigationHelper.navigateVideo(
-                                    context = this@MainActivity,
-                                    playerData = app.libre.parcelable.PlayerData(
-                                        videoId = firstStream.url,
-                                        isOffline = false
-                                    ),
-                                    audioOnlyPlayerRequested = true
-                                )
-                            }
-                            return@launch
-                        }
-                    } catch (_: Exception) {}
-
-                    // 5. Final fallback
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        setQuery("$recTitle $recArtist", true)
-                    }
-                }
-            }
-            return
-        }
-
-        if (intent?.getBooleanExtra(EXTRA_TRIGGER_RECOGNITION, false) == true) {
-            val recTitle = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_TITLE)
-            val recArtist = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_ARTIST)
-            val recCover = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_COVER)
-            val recAlbum = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_ALBUM)
-            val recLocalPath = intent?.getStringExtra(app.libre.recognition.RecognitionForegroundService.EXTRA_RECOGNITION_RESULT_LOCAL_PATH)
-
-            intent?.removeExtra(EXTRA_TRIGGER_RECOGNITION)
-            openTrackRecognitionSheet(
-                title = recTitle,
-                artist = recArtist,
-                cover = recCover,
-                album = recAlbum,
-                localPath = recLocalPath
-            )
-            return
-        }
 
         // Handle navigation from app shortcuts
         intent?.getStringExtra(IntentData.fragmentToOpen)?.let {
@@ -1079,19 +683,14 @@ class MainActivity : AbstractPlayerHostActivity() {
      * @return whether the search view focus was cleared successfully
      */
     override fun clearSearchViewFocus(): Boolean {
-        val focused = currentFocus
-        if (focused != null && (focused is android.widget.EditText || (this::searchView.isInitialized && searchView.anyChildFocused()))) {
+        val focused = currentFocus ?: return false
+        if (focused is android.widget.EditText) {
             focused.clearFocus()
             val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
             imm?.hideSoftInputFromWindow(focused.windowToken, 0)
             return true
         }
-        if (!this::searchView.isInitialized || !searchView.anyChildFocused()) return false
-
-        searchView.clearFocus()
-        val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-        imm?.hideSoftInputFromWindow(searchView.windowToken, 0)
-        return true
+        return false
     }
 
     /**
@@ -1099,13 +698,6 @@ class MainActivity : AbstractPlayerHostActivity() {
      */
     fun exitSearch() {
         clearSearchViewFocus()
-        if (this::searchItem.isInitialized && searchItem.isActionViewExpanded) {
-            isProgrammaticCollapse = true
-            shouldOpenSuggestions = false
-            searchItem.collapseActionView()
-            shouldOpenSuggestions = true
-            isProgrammaticCollapse = false
-        }
         if (!navController.popBackStack(R.id.searchFragment, true)) {
             navController.popBackStack(startFragmentId, false)
         }
@@ -1114,10 +706,5 @@ class MainActivity : AbstractPlayerHostActivity() {
     override fun onDestroy() {
         super.onDestroy()
         app.libre.helpers.WifiSyncHelper.stop()
-    }
-
-    companion object {
-        const val EXTRA_TRIGGER_RECOGNITION = "trigger_recognition"
-        const val EXTRA_AUTOPLAY_RECOGNITION = "autoplay_recognition"
     }
 }

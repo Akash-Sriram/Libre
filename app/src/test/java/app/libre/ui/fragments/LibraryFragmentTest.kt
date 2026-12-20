@@ -67,15 +67,14 @@ class LibraryFragmentTest {
         assertNotNull(offlineFragment)
         val offlineBinding = FragmentOfflineBinding.bind(offlineFragment!!.requireView())
         assertTrue(offlineBinding.chipOfflineHome.isChecked)
-        assertTrue(offlineBinding.chipOfflineTracks.isVisible)
-        assertTrue(offlineBinding.chipOfflineAlbums.isVisible)
-        assertTrue(offlineBinding.chipOfflineArtists.isVisible)
+        assertTrue(offlineBinding.chipOfflineLibrary.isVisible)
+        assertTrue(offlineBinding.btnOfflineSearch is com.google.android.material.floatingactionbutton.FloatingActionButton)
         assertTrue(offlineBinding.btnOfflineShuffle is com.google.android.material.floatingactionbutton.FloatingActionButton)
         assertEquals(
             android.view.Gravity.BOTTOM or android.view.Gravity.END,
-            (offlineBinding.btnOfflineShuffle.layoutParams as android.widget.FrameLayout.LayoutParams).gravity
+            (offlineBinding.offlineFabStack.layoutParams as android.widget.FrameLayout.LayoutParams).gravity
         )
-        assertEquals(0, activity.resources.getIdentifier("chip_offline_folders", "id", activity.packageName))
+        assertEquals(0, activity.resources.getIdentifier("btn_offline_sort", "id", activity.packageName))
         assertEquals(0, activity.resources.getIdentifier("chip_offline_recent", "id", activity.packageName))
         assertEquals(0, activity.resources.getIdentifier("chip_offline_local_only", "id", activity.packageName))
 
@@ -90,9 +89,11 @@ class LibraryFragmentTest {
             .firstOrNull()
         assertNotNull(collectFragment)
         val collectBinding = FragmentLibraryBinding.bind(collectFragment!!.requireView())
-        assertTrue(collectBinding.collectSearchBar.isVisible)
-        assertTrue(collectBinding.chipCollectTarget.isVisible)
-        assertNotNull(collectBinding.btnGlobalShuffle)
+        assertEquals(0, activity.resources.getIdentifier("collect_search_bar", "id", activity.packageName))
+        assertEquals(0, activity.resources.getIdentifier("chip_collect_target", "id", activity.packageName))
+        assertTrue(collectBinding.btnCollectSearch.isVisible)
+        assertEquals(0, activity.resources.getIdentifier("btn_global_shuffle", "id", activity.packageName))
+        assertEquals(0, activity.resources.getIdentifier("chip_source_local", "id", activity.packageName))
         assertNotNull(collectBinding.btnCreatePlaylist)
         assertNotNull(collectBinding.sortTV)
 

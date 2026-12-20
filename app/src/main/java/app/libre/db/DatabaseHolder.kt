@@ -221,6 +221,12 @@ object DatabaseHolder {
         }
     }
 
+    private val MIGRATION_35_36 = object : Migration(35, 36) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `localPlayStats` ADD COLUMN `isFavorite` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     val Database by lazy {
         migrateDatabaseFileIfNeeded(LibreApp.instance)
         Room.databaseBuilder(LibreApp.instance, AppDatabase::class.java, DATABASE_NAME)
@@ -243,7 +249,8 @@ object DatabaseHolder {
                 MIGRATION_31_32,
                 MIGRATION_32_33,
                 MIGRATION_33_34,
-                MIGRATION_34_35
+                MIGRATION_34_35,
+                MIGRATION_35_36
             )
             .fallbackToDestructiveMigration(false)
             .build()

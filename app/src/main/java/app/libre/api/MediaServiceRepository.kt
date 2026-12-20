@@ -102,7 +102,7 @@ interface MediaServiceRepository {
                 youtubeRepo.getSuggestions(query)
 
             override suspend fun getChannel(channelId: String): Channel {
-                return if (channelId.length <= 15) {
+                return if (app.libre.helpers.JioSaavnHelper.isJioSaavn(channelId, false)) {
                     jioSaavnRepo.getChannel(channelId)
                 } else {
                     youtubeRepo.getChannel(channelId)

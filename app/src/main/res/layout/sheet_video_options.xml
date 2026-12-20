@@ -99,7 +99,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:paddingHorizontal="7dp"
                     android:paddingVertical="3dp"
-                    android:textColor="#00B368"
+                    android:textColor="@color/offline_status_green"
                     android:textSize="11sp"
                     tools:text="JioSaavn" />
 
@@ -196,6 +196,68 @@
                     android:textColor="?attr/colorOnSurface"
                     android:textSize="14.5sp"
                     android:text="@string/playOnBackground" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/action_toggle_favorite"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="20dp"
+                android:paddingVertical="13dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/icon_toggle_favorite"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_hearted"
+                    app:tint="?attr/colorOnSurface" />
+
+                <TextView
+                    android:id="@+id/label_toggle_favorite"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:textAppearance="?attr/textAppearanceBodyLarge"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="14.5sp"
+                    android:text="@string/favorite_add" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/action_audio_info"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="20dp"
+                android:paddingVertical="13dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_info"
+                    app:tint="?attr/colorOnSurface" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:textAppearance="?attr/textAppearanceBodyLarge"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="14.5sp"
+                    android:text="@string/audio_details" />
 
             </LinearLayout>
 

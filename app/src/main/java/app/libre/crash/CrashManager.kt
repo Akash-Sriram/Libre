@@ -64,8 +64,13 @@ object CrashManager {
 
         // For fatal crashes, launch CrashActivity in a clean new task
         try {
+            val reportJson = CrashReport.toJson(report)
             val intent = Intent(appContext, CrashActivity::class.java).apply {
-                putExtra(CrashActivity.EXTRA_CRASH_REPORT_JSON, CrashReport.toJson(report))
+                // Avoid TransactionTooLargeException on huge stack traces (e.g. StackOverflowError);
+                // CrashActivity falls back to CrashManager.getLatestReport() on disk.
+                if (reportJson.length <= 100_000) {
+                    putExtra(CrashActivity.EXTRA_CRASH_REPORT_JSON, reportJson)
+                }
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
             appContext.startActivity(intent)

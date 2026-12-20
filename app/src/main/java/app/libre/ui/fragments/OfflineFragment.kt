@@ -8,6 +8,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
+import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -21,8 +22,6 @@ import app.libre.extensions.addSpringTouchFeedback
 import app.libre.extensions.ceilHalf
 import app.libre.extensions.dpToPx
 import app.libre.extensions.toID
-import app.libre.helpers.LocalAudioMatcher
-import app.libre.helpers.LocalPlayStatsHelper
 import app.libre.helpers.NavigationHelper
 import app.libre.helpers.OfflineLibraryHelper
 import app.libre.helpers.OfflinePivot
@@ -36,6 +35,7 @@ import app.libre.ui.adapters.PlaylistItem
 import app.libre.ui.base.DynamicLayoutManagerFragment
 import app.libre.ui.extensions.animatePaddingBottom
 import app.libre.ui.models.CommonPlayerViewModel
+import app.libre.ui.models.OfflineViewModel
 import app.libre.ui.models.PlaylistViewModel
 import app.libre.util.PlayingQueue
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +54,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
 
     private val commonPlayerViewModel: CommonPlayerViewModel by activityViewModels()
     private val playlistViewModel: PlaylistViewModel by activityViewModels()
+    private val offlineViewModel: OfflineViewModel by viewModels()
 
     private var allTracks: List<StreamItem> = emptyList()
     private var trackSearchHaystacks: Map<String, String> = emptyMap()
@@ -61,6 +62,8 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
     private var modifiedTimestamps: Map<String, Long> = emptyMap()
     private var playStatsMap: Map<String, LocalPlayStats> = emptyMap()
     private var offlinePivot = OfflinePivot.HOME
+    private var inLibraryMode = false
+    private var offlineSortOrder = app.libre.helpers.OfflineSortOrder.TITLE_AZ
     private var selectedGroup: OfflineGroupEntry? = null
     private var renderJob: Job? = null
     private var shuffleJob: Job? = null
@@ -69,7 +72,20 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
     private lateinit var homeAdapter: OfflineHomeAdapter
     private lateinit var trackAdapter: PlaylistAdapter
     private lateinit var groupAdapter: OfflineGroupAdapter
+    private lateinit var tileAdapter: app.libre.ui.adapters.OfflineLibraryTileAdapter
     private var groupBackCallback: OnBackPressedCallback? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        savedInstanceState?.getString(KEY_OFFLINE_PIVOT)?.let { raw ->
+            offlinePivot = runCatching { OfflinePivot.valueOf(raw) }.getOrDefault(OfflinePivot.HOME)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_OFFLINE_PIVOT, offlinePivot.name)
+    }
 
     override fun setLayoutManagers(gridItems: Int) {
         updateRecyclerLayoutManager(gridItems)
@@ -80,8 +96,8 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         val g = baseGridItems ?: resources.getInteger(
             if (isLandscape) R.integer.grid_items_landscape else R.integer.grid_items
         )
-        val span = g.ceilHalf()
         val recView = _binding?.offlineRecView ?: return
+        val span = if (::tileAdapter.isInitialized && recView.adapter === tileAdapter) 3 else g.ceilHalf()
         val existing = recView.layoutManager as? GridLayoutManager
         val lm = existing ?: GridLayoutManager(context, span).also { recView.layoutManager = it }
         if (lm.spanCount != span) {
@@ -91,7 +107,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             override fun getSpanSize(position: Int): Int {
                 if (recView.adapter === homeAdapter &&
                     position in 0 until homeAdapter.currentList.size &&
-                    homeAdapter.getItemViewType(position) == OfflineHomeAdapter.VIEW_TYPE_HEADER
+                    homeAdapter.getItemViewType(position) != OfflineHomeAdapter.VIEW_TYPE_TRACK
                 ) {
                     return lm.spanCount
                 }
@@ -124,8 +140,23 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         binding.offlineRecView.itemAnimator = null
         binding.offlineRecView.adapter = homeAdapter
 
+        tileAdapter = app.libre.ui.adapters.OfflineLibraryTileAdapter(
+            listOf(
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.TRACKS, R.string.offline_tab_tracks, R.drawable.ic_audio),
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.ALBUMS, R.string.offline_tab_albums, R.drawable.ic_album),
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.ARTISTS, R.string.offline_tab_artists, R.drawable.ic_person),
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.FOLDERS, R.string.offline_tab_folders, R.drawable.ic_download_folder),
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.GENRES, R.string.offline_browse_genres, R.drawable.ic_playlist),
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.YEARS, R.string.offline_browse_years, R.drawable.ic_history)
+            )
+        ) { tile ->
+            offlinePivot = tile.pivot
+            selectedGroup = null
+            renderCurrentView()
+        }
+
         binding.btnOfflineShuffle.addSpringTouchFeedback()
-        binding.btnOfflineRescan.addSpringTouchFeedback()
+        binding.btnOfflineSearch.addSpringTouchFeedback()
 
         binding.btnOfflineShuffle.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -164,21 +195,17 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             }
         }
 
-        binding.btnOfflineRescan.setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            binding.btnOfflineRescan.isEnabled = false
-            binding.offlineProgress.isVisible = true
-            LocalAudioMatcher.rescanOfflineLibrary(requireContext()) {
-                if (_binding == null) return@rescanOfflineLibrary
-                binding.btnOfflineRescan.isEnabled = true
-                loadOfflineTracks()
-            }
+        binding.btnOfflineSearch.setOnClickListener {
+            (parentFragment as? HomeHostFragment)?.toggleOfflineFilter()
         }
 
         val backCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (selectedGroup != null) {
                     selectedGroup = null
+                    renderCurrentView()
+                } else if (inLibraryMode && offlinePivot != OfflinePivot.HOME) {
+                    offlinePivot = OfflinePivot.HOME
                     renderCurrentView()
                 }
             }
@@ -187,18 +214,22 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, backCallback)
 
         binding.offlineGroupHeader.setOnClickListener {
-            selectedGroup = null
+            if (selectedGroup != null) {
+                selectedGroup = null
+            } else {
+                offlinePivot = OfflinePivot.HOME
+            }
             renderCurrentView()
         }
 
+        binding.offlinePivotChips.check(
+            if (inLibraryMode) R.id.chip_offline_library else R.id.chip_offline_home
+        )
+
         binding.offlinePivotChips.setOnCheckedStateChangeListener { _, checkedIds ->
             val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            offlinePivot = when (checkedId) {
-                R.id.chip_offline_tracks -> OfflinePivot.TRACKS
-                R.id.chip_offline_albums -> OfflinePivot.ALBUMS
-                R.id.chip_offline_artists -> OfflinePivot.ARTISTS
-                else -> OfflinePivot.HOME
-            }
+            inLibraryMode = checkedId == R.id.chip_offline_library
+            offlinePivot = OfflinePivot.HOME
             selectedGroup = null
             renderCurrentView()
         }
@@ -211,14 +242,15 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             val b = _binding
             if (b != null) {
                 val isMini = commonPlayerViewModel.isMiniPlayerVisible.value == true
-                val navInset = commonPlayerViewModel.systemBarInsets.value?.bottom ?: 0
+                val bottomOffset = commonPlayerViewModel.bottomNavOffsetPx.value ?: 0
+                val navInset = if (bottomOffset > 0) 0 else (commonPlayerViewModel.systemBarInsets.value?.bottom ?: 0)
                 val fabBottom = if (isMini) (88f.dpToPx() + navInset) else (16f.dpToPx() + navInset)
-                val targetPad = if (isMini) (152f.dpToPx() + navInset) else (84f.dpToPx() + navInset)
+                val targetPad = if (isMini) (196f.dpToPx() + navInset) else (144f.dpToPx() + navInset)
                 b.offlineRecView.animatePaddingBottom(targetPad)
-                (b.btnOfflineShuffle.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                (b.offlineFabStack.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
                     if (lp.bottomMargin != fabBottom) {
                         lp.bottomMargin = fabBottom
-                        b.btnOfflineShuffle.layoutParams = lp
+                        b.offlineFabStack.layoutParams = lp
                     }
                 }
             }
@@ -226,24 +258,37 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         updateBottomPadding()
         commonPlayerViewModel.isMiniPlayerVisible.observe(viewLifecycleOwner) { updateBottomPadding() }
         commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) { updateBottomPadding() }
+        commonPlayerViewModel.bottomNavOffsetPx.observe(viewLifecycleOwner) { updateBottomPadding() }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            var lastVersion = LocalAudioMatcher.scanVersion.value
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    LocalAudioMatcher.scanVersion.collect { version ->
-                        if (version != lastVersion || allTracks.isEmpty()) {
-                            lastVersion = version
-                            loadOfflineTracks()
-                        }
+                var lastRenderedState: app.libre.ui.models.OfflineUiState? = null
+                offlineViewModel.uiState.collect { state ->
+                    val b = _binding ?: return@collect
+                    allTracks = state.tracks
+                    trackSearchHaystacks = state.searchHaystacks
+                    curatedIds = state.curatedIds
+                    modifiedTimestamps = state.modifiedTimestamps
+                    playStatsMap = state.playStats
+                    b.btnOfflineShuffle.isVisible = state.tracks.isNotEmpty()
+                    b.btnOfflineShuffle.contentDescription = if (state.tracks.isNotEmpty()) {
+                        "${getString(R.string.shuffle_all)} · ${state.tracks.size}"
+                    } else {
+                        getString(R.string.shuffle_all)
                     }
-                }
-                launch {
-                    var lastStatsVer = LocalPlayStatsHelper.statsVersion.value
-                    LocalPlayStatsHelper.statsVersion.collect { statsVer ->
-                        if (statsVer != lastStatsVer && allTracks.isNotEmpty()) {
-                            lastStatsVer = statsVer
-                            playStatsMap = LocalPlayStatsHelper.loadPlayStatsMap()
+                    b.offlineProgress.isVisible = (state.isLoading || app.libre.helpers.LocalAudioMatcher.isScanning) && state.tracks.isEmpty()
+                    if (state.isLoaded) {
+                        b.nothingHere.isVisible = !state.isLoading && !app.libre.helpers.LocalAudioMatcher.isScanning && state.tracks.isEmpty()
+                        val prev = lastRenderedState
+                        val onlyHaystacksUpdated = prev != null &&
+                            prev.isLoaded &&
+                            prev.tracks === state.tracks &&
+                            prev.curatedIds == state.curatedIds &&
+                            prev.modifiedTimestamps == state.modifiedTimestamps &&
+                            prev.playStats == state.playStats &&
+                            playlistViewModel.searchQuery.value.isNullOrBlank()
+                        if (!onlyHaystacksUpdated) {
+                            lastRenderedState = state
                             renderCurrentView()
                         }
                     }
@@ -254,9 +299,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
 
     override fun onResume() {
         super.onResume()
-        if (allTracks.isEmpty() && LocalAudioMatcher.indexedTrackCount > 0) {
-            loadOfflineTracks()
-        }
+        offlineViewModel.refreshIfNeeded()
     }
 
     override fun onDestroyView() {
@@ -296,36 +339,13 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         )
     }
 
-    private fun loadOfflineTracks() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val b0 = _binding ?: return@launch
-            if (allTracks.isEmpty()) b0.offlineProgress.isVisible = true
-
-            val (tracks, haystacks, cIds, timestamps, stats) = withContext(Dispatchers.IO) {
-                val all = LocalAudioMatcher.getAllOfflineStreamItems()
-                val searchIndex = OfflineLibraryHelper.buildSearchHaystacks(all)
-                val curated = LocalAudioMatcher.getCuratedPlaylistTrackIds()
-                val times = LocalAudioMatcher.getOfflineModifiedTimestamps()
-                val playStats = LocalPlayStatsHelper.loadPlayStatsMap()
-                Tuple5(all, searchIndex, curated, times, playStats)
-            }
-
-            val b = _binding ?: return@launch
-            allTracks = tracks
-            trackSearchHaystacks = haystacks
-            curatedIds = cIds
-            modifiedTimestamps = timestamps
-            playStatsMap = stats
-            b.btnOfflineShuffle.isVisible = tracks.isNotEmpty()
-            b.btnOfflineShuffle.contentDescription = if (tracks.isNotEmpty()) {
-                "${getString(R.string.shuffle_all)} · ${tracks.size}"
-            } else {
-                getString(R.string.shuffle_all)
-            }
-            b.offlineProgress.isGone = true
-            b.nothingHere.isVisible = tracks.isEmpty()
-            renderCurrentView()
-        }
+    private fun pivotDisplayName(pivot: OfflinePivot): String = when (pivot) {
+        OfflinePivot.ALBUMS -> getString(R.string.offline_tab_albums)
+        OfflinePivot.ARTISTS -> getString(R.string.offline_tab_artists)
+        OfflinePivot.FOLDERS -> getString(R.string.offline_tab_folders)
+        OfflinePivot.GENRES -> getString(R.string.offline_browse_genres)
+        OfflinePivot.YEARS -> getString(R.string.offline_browse_years)
+        else -> getString(R.string.offline_tab_tracks)
     }
 
     private fun renderCurrentView() {
@@ -333,23 +353,88 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         renderJob?.cancel()
         val query = playlistViewModel.searchQuery.value
         val activeGroup = selectedGroup
-        groupBackCallback?.isEnabled = activeGroup != null
-        updateRecyclerLayoutManager()
+        groupBackCallback?.isEnabled = activeGroup != null || (inLibraryMode && offlinePivot != OfflinePivot.HOME)
 
         val trimmedQuery = query?.trim().orEmpty()
-        if (offlinePivot == OfflinePivot.HOME && trimmedQuery.isEmpty() && activeGroup == null) {
+        if (inLibraryMode && offlinePivot == OfflinePivot.HOME && trimmedQuery.isEmpty() && activeGroup == null) {
+            b.offlineGroupHeader.isGone = true
+            b.nothingHere.isGone = true
+            if (b.offlineRecView.adapter !== tileAdapter) {
+                b.offlineRecView.adapter = tileAdapter
+            }
+            updateRecyclerLayoutManager()
+            return
+        }
+
+        if (!inLibraryMode && offlinePivot == OfflinePivot.HOME && trimmedQuery.isEmpty() && activeGroup == null) {
             b.offlineGroupHeader.isGone = true
             if (b.offlineRecView.adapter !== homeAdapter) {
                 b.offlineRecView.adapter = homeAdapter
             }
+            updateRecyclerLayoutManager()
             renderJob = viewLifecycleOwner.lifecycleScope.launch {
                 val rows = withContext(Dispatchers.Default) {
                     val sections = OfflineLibraryHelper.buildHomeSections(
                         tracks = allTracks,
                         playStats = playStatsMap,
-                        modifiedTimestamps = modifiedTimestamps
+                        modifiedTimestamps = modifiedTimestamps,
+                        maxQuickItems = 12
                     )
                     buildList {
+                        val rediscover = OfflineLibraryHelper.buildRediscoverTracks(
+                            tracks = sections.allTracks,
+                            playStats = playStatsMap,
+                            recent = sections.recent,
+                            mostPlayed = sections.mostPlayed,
+                            limit = 10
+                        )
+                        if (rediscover.isNotEmpty()) {
+                            add(
+                                OfflineHomeRow.Header(
+                                    id = "rediscover",
+                                    title = getString(R.string.offline_section_rediscover)
+                                )
+                            )
+                            add(OfflineHomeRow.HorizontalShelf("rediscover", rediscover, rediscover))
+                        }
+
+                        if (sections.allTracks.isNotEmpty()) {
+                            add(
+                                OfflineHomeRow.QuickMixes(
+                                    onTrackMix = {
+                                        val mix = PlayingQueue.smartShuffleList(sections.allTracks)
+                                        if (mix.isNotEmpty()) playLocalQueue(mix.first(), mix)
+                                    },
+                                    onAlbumMix = {
+                                        val albums = OfflineLibraryHelper.buildGroups(
+                                            sections.allTracks,
+                                            OfflinePivot.ALBUMS,
+                                            null
+                                        )
+                                        val picked = albums.randomOrNull()?.tracks.orEmpty()
+                                        if (picked.isNotEmpty()) playLocalQueue(picked.first(), picked)
+                                    },
+                                    onDecadeMix = {
+                                        val mix = OfflineLibraryHelper.buildDecadeMix(sections.allTracks)
+                                        if (mix.isNotEmpty()) playLocalQueue(mix.first(), mix)
+                                    }
+                                )
+                            )
+                        }
+
+                        if (sections.favorites.isNotEmpty()) {
+                            add(
+                                OfflineHomeRow.Header(
+                                    id = "favorites",
+                                    title = getString(R.string.offline_section_favorites),
+                                    trailingLabel = getString(R.string.play_all)
+                                ) {
+                                    playLocalQueue(sections.favorites.first(), sections.favorites)
+                                }
+                            )
+                            add(OfflineHomeRow.HorizontalShelf("favorites", sections.favorites, sections.favorites, isGridTrackRows = true))
+                        }
+
                         if (sections.recent.isNotEmpty()) {
                             add(
                                 OfflineHomeRow.Header(
@@ -360,9 +445,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                                     playLocalQueue(sections.recent.first(), sections.recent)
                                 }
                             )
-                            sections.recent.forEach { item ->
-                                add(OfflineHomeRow.Track("recent", item, sections.recent))
-                            }
+                            add(OfflineHomeRow.HorizontalShelf("recent", sections.recent, sections.recent, isGridTrackRows = true))
                         }
 
                         if (sections.mostPlayed.isNotEmpty()) {
@@ -375,40 +458,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                                     playLocalQueue(sections.mostPlayed.first(), sections.mostPlayed)
                                 }
                             )
-                            sections.mostPlayed.forEach { item ->
-                                val vid = item.url.orEmpty().toID()
-                                val count = playStatsMap[vid]?.playCount ?: 0
-                                val label = if (count == 1) "1 play" else "$count plays"
-                                add(
-                                    OfflineHomeRow.Track(
-                                        sectionTag = "most_played",
-                                        item = item,
-                                        queueSource = sections.mostPlayed,
-                                        playCountBadge = if (count > 0) label else null
-                                    )
-                                )
-                            }
-                        } else if (sections.allTracks.isNotEmpty()) {
-                            add(
-                                OfflineHomeRow.Header(
-                                    id = "most_played",
-                                    title = getString(R.string.offline_section_most_played),
-                                    subtitle = getString(R.string.offline_most_played_empty_hint)
-                                )
-                            )
-                        }
-
-                        if (sections.allTracks.isNotEmpty()) {
-                            add(
-                                OfflineHomeRow.Header(
-                                    id = "all_tracks",
-                                    title = getString(R.string.offline_section_all_tracks),
-                                    trailingLabel = sections.allTracks.size.toString()
-                                )
-                            )
-                            sections.allTracks.forEach { item ->
-                                add(OfflineHomeRow.Track("all", item, sections.allTracks))
-                            }
+                            add(OfflineHomeRow.HorizontalShelf("most_played", sections.mostPlayed, sections.mostPlayed, isGridTrackRows = true))
                         }
                     }
                 }
@@ -428,14 +478,22 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
 
         val isGroupPivot = offlinePivot == OfflinePivot.ALBUMS ||
             offlinePivot == OfflinePivot.ARTISTS ||
-            offlinePivot == OfflinePivot.FOLDERS
+            offlinePivot == OfflinePivot.FOLDERS ||
+            offlinePivot == OfflinePivot.GENRES ||
+            offlinePivot == OfflinePivot.YEARS
 
         if (isGroupPivot && activeGroup == null) {
-            b.offlineGroupHeader.isGone = true
+            if (inLibraryMode) {
+                b.offlineGroupHeader.text = "← ${getString(R.string.offline_tab_library)} / ${pivotDisplayName(offlinePivot)}"
+                b.offlineGroupHeader.isVisible = true
+            } else {
+                b.offlineGroupHeader.isGone = true
+            }
             groupAdapter.useGridCards = false
             if (b.offlineRecView.adapter !== groupAdapter) {
                 b.offlineRecView.adapter = groupAdapter
             }
+            updateRecyclerLayoutManager()
             renderJob = viewLifecycleOwner.lifecycleScope.launch {
                 val groups = withContext(Dispatchers.Default) {
                     OfflineLibraryHelper.buildGroups(allTracks, offlinePivot, query, trackSearchHaystacks)
@@ -457,15 +515,13 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         if (b.offlineRecView.adapter !== trackAdapter) {
             b.offlineRecView.adapter = trackAdapter
         }
+        updateRecyclerLayoutManager()
 
         if (activeGroup != null) {
-            val pivotLabel = when (offlinePivot) {
-                OfflinePivot.ALBUMS -> getString(R.string.offline_tab_albums)
-                OfflinePivot.ARTISTS -> getString(R.string.offline_tab_artists)
-                OfflinePivot.FOLDERS -> getString(R.string.offline_tab_folders)
-                else -> getString(R.string.offline_tab_tracks)
-            }
-            b.offlineGroupHeader.text = "← $pivotLabel / ${activeGroup.title}"
+            b.offlineGroupHeader.text = "← ${pivotDisplayName(offlinePivot)} / ${activeGroup.title}"
+            b.offlineGroupHeader.isVisible = true
+        } else if (inLibraryMode && offlinePivot != OfflinePivot.HOME) {
+            b.offlineGroupHeader.text = "← ${getString(R.string.offline_tab_library)} / ${pivotDisplayName(offlinePivot)}"
             b.offlineGroupHeader.isVisible = true
         } else {
             b.offlineGroupHeader.isGone = true
@@ -473,7 +529,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
 
         renderJob = viewLifecycleOwner.lifecycleScope.launch {
             val filtered = withContext(Dispatchers.Default) {
-                OfflineLibraryHelper.filterTrackList(
+                val baseList = OfflineLibraryHelper.filterTrackList(
                     allTracks,
                     offlinePivot,
                     activeGroup,
@@ -481,7 +537,13 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                     modifiedTimestamps,
                     query,
                     trackSearchHaystacks
-                ).mapIndexed { index, streamItem -> PlaylistItem(streamItem, index) }
+                )
+                val sortedList = if (offlinePivot == OfflinePivot.ALBUMS && activeGroup != null) {
+                    baseList
+                } else {
+                    OfflineLibraryHelper.sortTrackList(baseList, offlineSortOrder, modifiedTimestamps)
+                }
+                sortedList.mapIndexed { index, streamItem -> PlaylistItem(streamItem, index) }
             }
             val currentBinding = _binding ?: return@launch
             val queryChanged = query != lastRenderedQuery
@@ -496,5 +558,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         }
     }
 
-    private data class Tuple5<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
+    companion object {
+        private const val KEY_OFFLINE_PIVOT = "offline_pivot"
+    }
 }

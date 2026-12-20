@@ -69,7 +69,7 @@ class OfflinePlaylistAndUiPolishTest {
         val density = activity.resources.displayMetrics.density
         val min48Px = (48 * density).toInt()
         val homeBinding = app.libre.databinding.FragmentHomeHostBinding.bind(homeFragment!!.requireView())
-        assertTrue(homeBinding.btnHomeSearch.layoutParams.width >= (44 * density).toInt())
+        assertEquals(0, activity.resources.getIdentifier("btn_home_search", "id", activity.packageName))
         assertTrue(homeBinding.btnHomeSettings.layoutParams.width >= (44 * density).toInt())
 
         homeFragment.selectTab(1, animate = false)
@@ -81,8 +81,6 @@ class OfflinePlaylistAndUiPolishTest {
         assertNotNull(libraryFragment)
 
         val binding = FragmentLibraryBinding.bind(libraryFragment!!.requireView())
-        assertTrue(binding.btnGlobalShuffle.layoutParams.width >= min48Px)
-        assertTrue(binding.btnGlobalShuffle.layoutParams.height >= min48Px)
         assertTrue(binding.btnCreatePlaylist.layoutParams.width >= min48Px)
         assertTrue(binding.btnCreatePlaylist.layoutParams.height >= min48Px)
         assertTrue(binding.sortTV.layoutParams.width >= min48Px)
@@ -113,6 +111,7 @@ class OfflinePlaylistAndUiPolishTest {
         assertTrue(binding.next.isVisible)
         assertNotNull(binding.miniPlayerProgress)
         assertEquals(0, binding.miniPlayerProgress.progress)
+        assertNotNull(binding.playbackSourceBadge)
         val miniControlsLp = binding.miniPlayerControls.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
         assertEquals(0, miniControlsLp.width)
         val progressLp = binding.miniPlayerProgress.layoutParams as android.view.ViewGroup.MarginLayoutParams
@@ -120,11 +119,11 @@ class OfflinePlaylistAndUiPolishTest {
     }
 
     @Test
-    fun offlineSongsPlaylistFragment_showsPivotChipsAndRescanAction() {
+    fun playlistFragment_showsInlineFilterPillWithoutDuplicateOfflinePivotChips() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val fragment = PlaylistFragment().apply {
             arguments = Bundle().apply {
-                putString("playlistId", PlaylistsHelper.OFFLINE_PLAYLIST_ID)
+                putString("playlistId", "test_local_playlist")
                 putSerializable("playlistType", PlaylistType.LOCAL)
             }
         }
@@ -134,34 +133,11 @@ class OfflinePlaylistAndUiPolishTest {
         ShadowLooper.idleMainLooper()
 
         val binding = FragmentPlaylistBinding.bind(fragment.requireView())
-        assertTrue(binding.offlinePivotContainer.isVisible)
-        assertTrue(binding.chipOfflineTracks.isChecked)
-        assertTrue(binding.chipOfflineAlbums.isVisible)
-        assertTrue(binding.chipOfflineArtists.isVisible)
-        assertTrue(binding.chipOfflineFolders.isVisible)
-        assertTrue(binding.chipOfflineRecent.isVisible)
-        assertTrue(binding.chipOfflineLocalOnly.isVisible)
-        assertTrue(binding.bookmark.isVisible)
-        assertEquals(activity.getString(R.string.rescan_offline_audio), binding.bookmark.contentDescription.toString())
-    }
-
-    @Test
-    fun offlineSongsPlaylistFragment_initialPivotAlbums_preselectsAlbumsChip() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        val fragment = PlaylistFragment().apply {
-            arguments = Bundle().apply {
-                putString("playlistId", PlaylistsHelper.OFFLINE_PLAYLIST_ID)
-                putSerializable("playlistType", PlaylistType.LOCAL)
-                putString("initialPivot", "ALBUMS")
-            }
-        }
-        activity.supportFragmentManager.beginTransaction()
-            .replace(R.id.container, fragment)
-            .commitNow()
-        ShadowLooper.idleMainLooper()
-
-        val binding = FragmentPlaylistBinding.bind(fragment.requireView())
-        assertTrue(binding.chipOfflineAlbums.isChecked)
+        assertTrue(binding.playlistFilterRow.isVisible)
+        assertTrue(binding.playlistFilterInput.isVisible)
+        assertEquals(0, activity.resources.getIdentifier("offlinePivotContainer", "id", activity.packageName))
+        assertEquals(0, activity.resources.getIdentifier("action_search", "id", activity.packageName))
+        assertEquals(0, activity.resources.getIdentifier("action_recognize_music", "id", activity.packageName))
     }
 
     @Test
@@ -175,8 +151,12 @@ class OfflinePlaylistAndUiPolishTest {
             .first()
         val homeBinding = app.libre.databinding.FragmentHomeHostBinding.bind(homeFragment.requireView())
 
-        // Tab 0 (Offline): clicking Search opens localFilterRow and focuses localFilterInput
-        homeBinding.btnHomeSearch.performClick()
+        // Tab 0 (Offline): clicking top-right btnOfflineSearch opens localFilterRow and focuses localFilterInput
+        val offlineFragment = homeFragment.childFragmentManager.fragments
+            .filterIsInstance<OfflineFragment>()
+            .first()
+        val offlineBinding = app.libre.databinding.FragmentOfflineBinding.bind(offlineFragment.requireView())
+        offlineBinding.btnOfflineSearch.performClick()
         ShadowLooper.idleMainLooper()
         assertTrue(homeBinding.localFilterRow.isVisible)
         assertTrue(homeBinding.localFilterInput.hasFocus())
@@ -185,10 +165,6 @@ class OfflinePlaylistAndUiPolishTest {
         ShadowLooper.idleMainLooper()
         assertTrue(homeBinding.localFilterInput.hasFocus())
 
-        val offlineFragment = homeFragment.childFragmentManager.fragments
-            .filterIsInstance<OfflineFragment>()
-            .first()
-        val offlineBinding = app.libre.databinding.FragmentOfflineBinding.bind(offlineFragment.requireView())
         assertEquals(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS, offlineBinding.offlineRecView.descendantFocusability)
         assertFalse(homeBinding.homePager.isFocusable)
 
@@ -204,23 +180,14 @@ class OfflinePlaylistAndUiPolishTest {
         ShadowLooper.idleMainLooper()
         assertFalse(homeBinding.localFilterRow.isVisible)
 
-        // Tab 1 (Collect): clicking Search opens inline playlist filter with Collect hint
+        // Tab 1 (Collect): clicking Search FAB opens online SearchSuggestionsFragment directly
         homeFragment.selectTab(1, animate = false)
         ShadowLooper.idleMainLooper()
-        homeBinding.btnHomeSearch.performClick()
-        ShadowLooper.idleMainLooper()
-        assertEquals(
-            activity.getString(R.string.collect_filter_hint),
-            homeBinding.localFilterInput.hint.toString()
-        )
-        assertTrue(homeBinding.localFilterInput.hasFocus())
-
-        // Collect search pill -> SearchSuggestionsFragment keeps focus on searchInput & blocks RecyclerView steal
-        val libraryFragment = homeFragment.childFragmentManager.fragments
+        val libraryFrag = homeFragment.childFragmentManager.fragments
             .filterIsInstance<LibraryFragment>()
             .first()
-        val libraryBinding = FragmentLibraryBinding.bind(libraryFragment.requireView())
-        libraryBinding.collectSearchBar.performClick()
+        val libraryBinding = FragmentLibraryBinding.bind(libraryFrag.requireView())
+        libraryBinding.btnCollectSearch.performClick()
         ShadowLooper.idleMainLooper()
 
         val searchFrag = navHost.childFragmentManager.fragments
@@ -234,5 +201,30 @@ class OfflinePlaylistAndUiPolishTest {
         searchBinding.searchInput.setText("ilayaraja")
         ShadowLooper.idleMainLooper()
         assertTrue(searchBinding.searchInput.hasFocus())
+    }
+
+    @Test
+    fun `home always starts on offline with lower nav controls and jiosaavn bare pid detection`() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowLooper.idleMainLooper()
+
+        val navHost = activity.supportFragmentManager.findFragmentById(R.id.fragment)!!
+        val homeFragment = navHost.childFragmentManager.fragments
+            .filterIsInstance<HomeHostFragment>()
+            .first()
+        val homeBinding = app.libre.databinding.FragmentHomeHostBinding.bind(homeFragment.requireView())
+
+        assertEquals(0, homeFragment.activeTabIndex)
+        assertEquals(0, homeBinding.homePager.currentItem)
+        assertTrue(homeBinding.homeBottomBar.isVisible)
+        assertTrue(homeBinding.tabOffline.isVisible)
+        assertTrue(homeBinding.tabCollect.isVisible)
+        assertTrue(homeBinding.btnHomeSettings.isVisible)
+
+        assertTrue(app.libre.helpers.JioSaavnHelper.isJioSaavn("w8OO7R3o"))
+        assertTrue(app.libre.helpers.JioSaavnHelper.isJioSaavn("x2z_VPDG"))
+        assertTrue(app.libre.helpers.JioSaavnHelper.isJioSaavn("jsa_song_x2z_VPDG"))
+        assertFalse(app.libre.helpers.JioSaavnHelper.isJioSaavn("dQw4w9WgXcQ"))
+        assertFalse(app.libre.helpers.JioSaavnHelper.isJioSaavn("/storage/emulated/0/Music/song.m4a"))
     }
 }

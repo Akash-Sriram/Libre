@@ -63,23 +63,8 @@ object LocalAudioMatcher {
     /** Increments after initial DB restore and after each incremental filesystem scan finishes. */
     val scanVersion: StateFlow<Int> = _scanVersion.asStateFlow()
 
-    // Precompiled regexes to avoid allocating 10+ Pattern objects per normalizeTitle/scan call
-    private val TRACK_NUM_PREFIX_REGEX = Regex("""^\d+[\s._-]+""")
-    private val BRACKET_TAG_REGEX = Regex("""\[.*?\]""")
-    private val PAREN_FEAT_REGEX = Regex("""\(feat\.?.*?\)""")
-    private val PAREN_FT_REGEX = Regex("""\(ft\.?.*?\)""")
-    private val PAREN_WITH_REGEX = Regex("""\(with.*?\)""")
-    private val PAREN_PROD_REGEX = Regex("""\(prod\.?.*?\)""")
-    private val FROM_MOVIE_REGEX = Regex("""(?i)\(from\s+.*?\)|\[from\s+.*?\]|\bfrom\s+["'].*?["']""")
-    private val DOMAIN_TLD_REGEX = Regex("""\.(?:com|org|net|dev|in|io|co|me|cc|info)\b""")
-    private val MUSIC_SITE_REGEX = Regex("""\b(masstamilan|starmusiq|sensongs|isaimini|tamiltunes|128kbps|320kbps|official|audio|video|lyric|lyrics)\b""")
-    private val NON_ALNUM_REGEX = Regex("""[^a-z0-9 ]""")
-    private val MULTI_SPACE_REGEX = Regex("""\s+""")
+    // Precompiled regexes to avoid allocating Pattern objects per scan/match call
     private val ARTIST_SPLIT_REGEX = Regex("""\b(feat|ft|with|and)\b|[,&]""")
-    private val ARTIST_TAG_SPLIT_REGEX = Regex("""[\u0000,;|\n]+|\\+|\s*/\s*|\s+(?:&|feat\.?|ft\.?|with|and|x)\s+""", RegexOption.IGNORE_CASE)
-    private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic\b""", RegexOption.IGNORE_CASE)
-    private val COMPACT_KEY_REGEX = Regex("""[^a-z0-9]""")
-    private val LEADING_TRACK_CHECK_REGEX = Regex("""^\d{1,3}[\s.\-_]""")
     private val YEAR_EXTRACT_REGEX = Regex("""\b(19\d\d|20\d\d)\b""")
     private val SAFE_ART_NAME_REGEX = Regex("""[^a-zA-Z0-9_-]""")
     private val FN_BRACKET_YT_REGEX = Regex("""[\[\(]([a-zA-Z0-9_-]{11})[\]\)]$""")
@@ -180,12 +165,11 @@ object LocalAudioMatcher {
                         dao.deleteByVideoId(entry.videoId)
                         continue
                     }
-                    val file = File(filePath)
-                    if (filePath.isNotEmpty() && file.exists()) {
+                    if (filePath.isNotEmpty()) {
                         localAudioMap[entry.videoId] = filePath
                         pathToRestoredId[filePath] = entry.videoId
                         restoredIds.add(entry.videoId)
-                        val normName = normalizeTitle(file.nameWithoutExtension)
+                        val normName = normalizeTitle(File(filePath).nameWithoutExtension)
                         if (normName.isNotEmpty()) {
                             titleToPathMap[normName] = filePath
                         }
@@ -212,12 +196,30 @@ object LocalAudioMatcher {
                             tagCache.putIfAbsent(entry.videoId, seed)
                             tagCache.putIfAbsent(filePath, seed)
                         }
-                    } else if (filePath.isNotEmpty()) {
-                        Log.i(TAG, "Stale entry removed: ${entry.videoId}")
-                        dao.deleteByVideoId(entry.videoId)
                     }
                 }
-                Log.i(TAG, "Restored ${restoredIds.size} tracks from DB cache (no scan needed).")
+                Log.i(TAG, "Restored ${restoredIds.size} tracks from DB cache (fast path).")
+
+                // Signal immediately: DB cache is ready for Offline Home & playback lookups!
+                dbRestoreReady.complete(Unit)
+                _scanVersion.value++
+
+                // Background stale-file prune so cold launch doesn't block on 1,800+ File.exists() syscalls
+                var staleRemoved = 0
+                for (entry in dbEntries) {
+                    val filePath = entry.localFilePath
+                    if (filePath.isNotEmpty() && !File(filePath).exists()) {
+                        localAudioMap.remove(entry.videoId)
+                        pathToRestoredId.remove(filePath)
+                        restoredIds.remove(entry.videoId)
+                        dao.deleteByVideoId(entry.videoId)
+                        staleRemoved++
+                    }
+                }
+                if (staleRemoved > 0) {
+                    Log.i(TAG, "Pruned $staleRemoved stale entries in background.")
+                    _scanVersion.value++
+                }
 
                 // ── Phase 1b: Index user's local playlists from Room DB ────────────
                 try {
@@ -284,10 +286,6 @@ object LocalAudioMatcher {
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not index Room playlists: ${e.message}")
                 }
-
-                // Signal: map is ready for playback lookups immediately
-                dbRestoreReady.complete(Unit)
-                _scanVersion.value++
 
                 val newlyFound = mutableMapOf<String, String>()
                 val musicDirs = linkedSetOf<File>()
@@ -735,14 +733,14 @@ object LocalAudioMatcher {
         if (videoId.startsWith("/")) {
             return if (File(videoId).exists()) videoId else null
         }
-        val immediate = localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
+        val immediate = resolveMappedPath(videoId)
         if (immediate != null) return immediate
         if (isIndexing && !dbRestoreReady.isCompleted) {
             kotlinx.coroutines.withTimeoutOrNull(4000L) {
                 dbRestoreReady.await()
             }
         }
-        val path = localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
+        val path = resolveMappedPath(videoId)
         Log.i(TAG, "getLocalPathAsync: asked for '$videoId', found: $path")
         return path
     }
@@ -750,7 +748,7 @@ object LocalAudioMatcher {
     /** Sync version — returns null if map not yet loaded. Use [getLocalPathAsync] in coroutines. */
     fun getLocalPath(videoId: String): String? {
         if (videoId.startsWith("/") && File(videoId).exists()) return videoId
-        return localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
+        return resolveMappedPath(videoId)
     }
 
     /**
@@ -785,19 +783,43 @@ object LocalAudioMatcher {
     }
 
     /**
-     * Extracts the JioSaavn token from a variety of videoId formats:
-     * - Full URL: `https://www.jiosaavn.com/song/track/TOKEN`
-     * - Internal ID: `jsa_song_PID_TOKEN` or `jsa_song_TOKEN`
-     * Returns the `jsa:TOKEN` key used internally in [localAudioMap], or null if not a JioSaavn ID.
+     * Extracts candidate `jsa:` lookup keys from a JioSaavn videoId or URL:
+     * - `jsa_song_PID_TOKEN` (including PIDs containing underscores) -> `["jsa:PID", "jsa:PID_TOKEN", "jsa:TOKEN"]`
+     * - `jsa_song_PID` -> `["jsa:PID"]`
+     * - Full URL `https://www.jiosaavn.com/song/track/TOKEN` -> `["jsa:TOKEN"]`
      */
-    private fun toJsaKey(videoId: String): String? {
+    private fun toJsaKeys(videoId: String): List<String> {
         if (videoId.startsWith("jsa_song_")) {
-            val parts = videoId.split("_")
-            return "jsa:${parts.last()}"
+            val rest = videoId.removePrefix("jsa_song_")
+            if (rest.isEmpty()) return emptyList()
+            val candidates = linkedSetOf<String>()
+            val lastUnderscore = rest.lastIndexOf('_')
+            if (lastUnderscore > 0) {
+                candidates.add("jsa:${rest.substring(0, lastUnderscore)}")
+            }
+            candidates.add("jsa:$rest")
+            if (lastUnderscore in 0 until rest.lastIndex) {
+                candidates.add("jsa:${rest.substring(lastUnderscore + 1)}")
+            }
+            return candidates.toList()
         }
-        if (!videoId.contains("jiosaavn.com")) return null
-        val token = videoId.substringAfterLast("/").substringBefore("?")
-        return if (token.isNotEmpty()) "jsa:$token" else null
+        if (videoId.contains("jiosaavn.com")) {
+            val token = videoId.substringAfterLast("/").substringBefore("?")
+            return if (token.isNotEmpty()) listOf("jsa:$token") else emptyList()
+        }
+        if (!videoId.startsWith("/") && !videoId.startsWith("jsa:") && videoId.length in 6..10 && !videoId.contains(" ")) {
+            return listOf("jsa:$videoId")
+        }
+        return emptyList()
+    }
+
+    private fun resolveMappedPath(videoId: String): String? {
+        if (videoId.isEmpty()) return null
+        localAudioMap[videoId]?.let { return it }
+        for (jsaKey in toJsaKeys(videoId)) {
+            localAudioMap[jsaKey]?.let { return it }
+        }
+        return null
     }
 
     /**
@@ -811,32 +833,20 @@ object LocalAudioMatcher {
     }
 
     /**
-     * Fast O(1) local path check safe to run on the main thread during RecyclerView scrolling
-     * (never iterates over [tagCache] or executes token/Levenshtein loops).
+     * Fast O(1) local path check safe to run on the main thread during RecyclerView scrolling.
+     * Strictly matches by [videoId] / URL / file path (never guesses by title).
      */
+    @Suppress("UNUSED_PARAMETER")
     fun getLocalPathFast(videoId: String, title: String = "", artist: String = ""): String? {
-        if (videoId.isNotEmpty()) {
-            val direct = localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
-            if (direct != null) return direct
-            if (videoId.startsWith("/") && File(videoId).exists()) return videoId
-        }
-        if (titleToPathMap.isEmpty() || title.isBlank()) return null
-        val normalizedQuery = normalizeTitle(title)
-        if (normalizedQuery.length < 2) return null
-        titleToPathMap[normalizedQuery]?.let { return it }
-        if (artist.isNotBlank()) {
-            val artistNorm = normalizeTitle(artist)
-            if (artistNorm.isNotEmpty()) {
-                titleToPathMap["$artistNorm $normalizedQuery"]?.let { return it }
-                titleToPathMap["$normalizedQuery $artistNorm"]?.let { return it }
-            }
-        }
+        if (videoId.isEmpty()) return null
+        resolveMappedPath(videoId)?.let { return it }
+        if (videoId.startsWith("/") && File(videoId).exists()) return videoId
         return null
     }
 
     /**
      * Tries to find a local file matching [title] (and optionally [artist]) for songs
-     * that have no YouTube ID (e.g. JioSaavn songs, local songs, Shazam recognized tracks).
+     * that have no YouTube ID (e.g. JioSaavn songs, local songs).
      *
      * Multi-stage matching strategy:
      * 1. Direct exact hash map lookups on normalized title and artist-title combinations.
@@ -941,63 +951,17 @@ object LocalAudioMatcher {
         return if (bestScore >= 0.6) bestMatchPath else null
     }
 
-    private val STOPWORDS = hashSetOf(
-        "the", "a", "an", "and", "or", "of", "in", "on", "at", "to", "for", "with",
-        "by", "from", "feat", "ft", "featuring", "official", "audio", "video", "music",
-        "remix", "version", "original", "edit", "mix", "soundtrack", "ost",
-        "topic", "channel", "subject"
-    )
+    fun extractSignificantTokens(text: String): Set<String> =
+        LocalSearchText.extractSignificantTokens(text)
 
-    fun extractSignificantTokens(text: String): Set<String> {
-        val tokens = text.split(" ")
-            .map { it.trim() }
-            .filter { it.length >= 2 }
-        val filtered = tokens.filterNot { it in STOPWORDS }
-        return (if (filtered.isNotEmpty()) filtered else tokens).toSet()
-    }
+    fun areTokensFuzzyEqual(t1: String, t2: String): Boolean =
+        LocalSearchText.areTokensFuzzyEqual(t1, t2)
 
-    private fun collapseDuplicateChars(text: String): String {
-        return text.replace(Regex("""([a-z])\1+"""), "$1")
-    }
+    fun countMatchedTokens(tokensA: Set<String>, tokensB: Set<String>): Int =
+        LocalSearchText.countMatchedTokens(tokensA, tokensB)
 
-    private fun levenshteinDistance(s1: String, s2: String): Int {
-        val dp = IntArray(s2.length + 1) { it }
-        for (i in 1..s1.length) {
-            var prev = dp[0]
-            dp[0] = i
-            for (j in 1..s2.length) {
-                val temp = dp[j]
-                dp[j] = if (s1[i - 1] == s2[j - 1]) prev else minOf(prev, dp[j], dp[j - 1]) + 1
-                prev = temp
-            }
-        }
-        return dp[s2.length]
-    }
-
-    fun areTokensFuzzyEqual(t1: String, t2: String): Boolean {
-        if (t1 == t2) return true
-        val c1 = collapseDuplicateChars(t1).replace("thth", "th").replace("chch", "ch").replace("shsh", "sh")
-        val c2 = collapseDuplicateChars(t2).replace("thth", "th").replace("chch", "ch").replace("shsh", "sh")
-        if (c1 == c2) return true
-        val minLen = minOf(t1.length, t2.length)
-        if (minLen >= 4 && kotlin.math.abs(t1.length - t2.length) <= 1 && levenshteinDistance(t1, t2) <= 1) {
-            return true
-        }
-        if (minLen >= 5 && kotlin.math.abs(t1.length - t2.length) <= 2 && levenshteinDistance(t1, t2) <= 2) {
-            return true
-        }
-        return false
-    }
-
-    fun countMatchedTokens(tokensA: Set<String>, tokensB: Set<String>): Int {
-        return tokensA.count { a -> tokensB.any { b -> areTokensFuzzyEqual(a, b) } }
-    }
-
-    private fun areTokensCompatible(artistA: String, artistB: String): Boolean {
-        val tokensA = extractSignificantTokens(artistA)
-        val tokensB = extractSignificantTokens(artistB)
-        return tokensA.any { a -> tokensB.any { b -> areTokensFuzzyEqual(a, b) } }
-    }
+    private fun areTokensCompatible(artistA: String, artistB: String): Boolean =
+        LocalSearchText.areTokensCompatible(artistA, artistB)
 
     /**
      * Ensures that local DB restoration has loaded into memory.
@@ -1156,66 +1120,35 @@ object LocalAudioMatcher {
      * - Remove special characters, keep alphanumerics and spaces
      * - Collapse whitespace
      */
-    fun normalizeTitle(raw: String): String {
-        return raw
-            .lowercase(Locale.US)
-            .replace(TRACK_NUM_PREFIX_REGEX, "")
-            .replace(BRACKET_TAG_REGEX, "")
-            .replace(PAREN_FEAT_REGEX, "")
-            .replace(PAREN_FT_REGEX, "")
-            .replace(PAREN_WITH_REGEX, "")
-            .replace(PAREN_PROD_REGEX, "")
-            .replace(FROM_MOVIE_REGEX, " ")
-            .replace(DOMAIN_TLD_REGEX, " ")
-            .replace(MUSIC_SITE_REGEX, " ")
-            .replace(NON_ALNUM_REGEX, " ")
-            .replace(MULTI_SPACE_REGEX, " ")
-            .trim()
-    }
+    fun normalizeTitle(raw: String): String =
+        LocalSearchText.normalizeTitle(raw)
 
     /**
      * Folds transliteration & doubled-vowel variants (e.g. "Thaandavam" -> "tandavam",
      * "thandavam" -> "tandavam") for spelling-tolerant search filtering.
      */
-    fun foldSearchText(raw: String): String {
-        return raw.lowercase(Locale.US)
-            .replace("aa", "a")
-            .replace("ee", "i")
-            .replace("oo", "u")
-            .replace("ou", "o")
-            .replace("ow", "o")
-            .replace("th", "t")
-            .replace("dh", "d")
-            .replace("bh", "b")
-            .replace("ph", "f")
-            .replace("zh", "z")
-            .replace("sh", "s")
-            .replace(NON_ALNUM_REGEX, " ")
-            .replace(MULTI_SPACE_REGEX, " ")
-            .trim()
-    }
+    fun foldSearchText(raw: String): String =
+        LocalSearchText.foldSearchText(raw)
 
     /**
      * Checks whether [haystack] contains all terms in [query], either directly or under
      * transliteration folding ([foldSearchText]).
      */
-    fun matchesFoldedQuery(haystack: String, query: String): Boolean {
-        val q = query.trim().lowercase(Locale.US)
-        if (q.isEmpty()) return true
-        val h = haystack.lowercase(Locale.US)
-        val rawTerms = q.split(MULTI_SPACE_REGEX).filter { it.isNotEmpty() }
-        if (rawTerms.all { h.contains(it) }) return true
-        val foldedH = foldSearchText(h)
-        val foldedTerms = foldSearchText(q).split(MULTI_SPACE_REGEX).filter { it.isNotEmpty() }
-        return foldedTerms.isNotEmpty() && foldedTerms.all { foldedH.contains(it) }
-    }
+    fun matchesFoldedQuery(haystack: String, query: String): Boolean =
+        LocalSearchText.matchesFoldedQuery(haystack, query)
 
 
     /** Returns cached DB metadata for a videoId (fast, no network). */
     suspend fun getCachedMetadata(videoId: String): LocalAudioMetadataCache? {
         return try {
             val dao = DatabaseHolder.Database.localAudioMetadataCacheDao()
-            val cached = dao.getByVideoId(videoId) ?: toJsaKey(videoId)?.let { dao.getByVideoId(it) }
+            var cached = dao.getByVideoId(videoId)
+            if (cached == null) {
+                for (jsaKey in toJsaKeys(videoId)) {
+                    cached = dao.getByVideoId(jsaKey)
+                    if (cached != null) break
+                }
+            }
             Log.i(TAG, "getCachedMetadata: asked for '$videoId', found: ${cached?.videoId}")
             cached
         } catch (e: Exception) {
@@ -1233,7 +1166,7 @@ object LocalAudioMatcher {
         val path = if (videoIdOrPath.startsWith("/") || videoIdOrPath.contains("\\") || java.io.File(videoIdOrPath).exists()) {
             videoIdOrPath
         } else {
-            localAudioMap[videoIdOrPath] ?: toJsaKey(videoIdOrPath)?.let { localAudioMap[it] } ?: return null
+            resolveMappedPath(videoIdOrPath) ?: return null
         }
 
         val art = try {
@@ -1294,68 +1227,32 @@ object LocalAudioMatcher {
      * Splits a multi-artist credit string (comma, semicolon, slash, backslash, null-byte,
      * `&`, `feat.` / `ft.`) into clean individual artist names.
      */
-    fun splitArtists(raw: String?): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return raw
-            .split(ARTIST_TAG_SPLIT_REGEX)
-            .map { it.replace(TOPIC_SUFFIX_REGEX, "").trim() }
-            .filter {
-                it.isNotEmpty() &&
-                    !it.equals("various", ignoreCase = true) &&
-                    !it.equals("various artists", ignoreCase = true) &&
-                    !it.equals("unknown artist", ignoreCase = true)
-            }
-    }
+    fun splitArtists(raw: String?): List<String> =
+        LocalArtistFormatter.splitArtists(raw)
 
     /** Returns a canonical punctuation/whitespace-folded key for matching artist variants like "A.M. Rajah" == "A. M. Rajah". */
     fun canonicalArtistKey(artist: String): String =
-        artist.lowercase(Locale.US).replace(COMPACT_KEY_REGEX, "")
+        LocalArtistFormatter.canonicalArtistKey(artist)
 
     /** Picks the cleaner human-readable variant between two equivalent artist names (prefers spaced initials over unspaced/lowercase). */
-    fun pickCanonicalArtistName(currentBest: String, candidate: String): String {
-        val bestUpper = currentBest.count { it.isUpperCase() }
-        val candUpper = candidate.count { it.isUpperCase() }
-        return when {
-            candUpper > bestUpper -> candidate
-            candUpper == bestUpper && candidate.length > currentBest.length -> candidate
-            else -> currentBest
-        }
-    }
+    fun pickCanonicalArtistName(currentBest: String, candidate: String): String =
+        LocalArtistFormatter.pickCanonicalArtistName(currentBest, candidate)
 
     /**
      * Extracts deduplicated individual artists across one or more credit fields
      * (`artist`, `uploaderName`, `albumArtist`).
      */
-    fun extractUniqueArtists(vararg rawCredits: String?): List<String> {
-        val byKey = linkedMapOf<String, String>()
-        for (raw in rawCredits) {
-            for (artist in splitArtists(raw)) {
-                val key = canonicalArtistKey(artist).ifEmpty { artist.lowercase(Locale.US) }
-                val existing = byKey[key]
-                byKey[key] = if (existing == null) artist else pickCanonicalArtistName(existing, artist)
-            }
-        }
-        return byKey.values.toList()
-    }
+    fun extractUniqueArtists(vararg rawCredits: String?): List<String> =
+        LocalArtistFormatter.extractUniqueArtists(*rawCredits)
 
-    fun normalizeArtistString(raw: String?): String? {
-        val parts = splitArtists(raw)
-        if (parts.isEmpty()) return raw?.trim()?.takeIf { it.isNotBlank() }
-        return parts.joinToString(", ")
-    }
+    fun normalizeArtistString(raw: String?): String? =
+        LocalArtistFormatter.normalizeArtistString(raw)
 
     /**
      * Formats a song title with a 2-digit track number prefix (e.g. "02. Song Title").
      */
-    fun formatTitleWithTrackNumber(title: String, trackNumber: Int?): String {
-        if (trackNumber == null || trackNumber <= 0) return title
-        val cleanTitle = title.trim()
-        if (LEADING_TRACK_CHECK_REGEX.containsMatchIn(cleanTitle)) {
-            return cleanTitle
-        }
-        val prefix = String.format(Locale.US, "%02d. ", trackNumber)
-        return "$prefix$cleanTitle"
-    }
+    fun formatTitleWithTrackNumber(title: String, trackNumber: Int?): String =
+        LocalArtistFormatter.formatTitleWithTrackNumber(title, trackNumber)
 
     private val EMPTY_TAGS = LocalAudioTags(null, null, null, null, null, null, null)
 
@@ -1440,8 +1337,7 @@ object LocalAudioMatcher {
 
     private fun resolvePath(videoId: String, title: String? = null): String? {
         if (videoId.isNotEmpty()) {
-            val direct = localAudioMap[videoId] ?: toJsaKey(videoId)?.let { localAudioMap[it] }
-            if (direct != null) return direct
+            resolveMappedPath(videoId)?.let { return it }
         }
         if (!title.isNullOrBlank()) {
             val norm = normalizeTitle(title)
@@ -1579,11 +1475,10 @@ object LocalAudioMatcher {
         val appContext = runCatching { LibreApp.instance }.getOrNull()
 
         for (entry in dbEntries) {
-            val file = File(entry.localFilePath)
-            if (!file.exists()) continue
             seenPaths.add(entry.localFilePath)
             val tags = tagCache[entry.localFilePath] ?: tagCache[entry.videoId]
-            val title = entry.title.takeIf { it.isNotBlank() } ?: tags?.title ?: file.nameWithoutExtension
+            val fallbackName = entry.localFilePath.substringAfterLast('/').substringBeforeLast('.')
+            val title = entry.title.takeIf { it.isNotBlank() } ?: tags?.title ?: fallbackName
             val artist = entry.uploader.takeIf { it.isNotBlank() } ?: tags?.artist ?: "Local Audio"
             val thumb = when {
                 entry.thumbnailUrl.isNotBlank() -> entry.thumbnailUrl
@@ -1593,7 +1488,7 @@ object LocalAudioMatcher {
             }
             val album = entry.album.takeIf { it.isNotBlank() } ?: tags?.album
             val durationSec = if (entry.duration > 0) entry.duration else tags?.durationSeconds?.takeIf { it > 0 }
-            val modTime = maxOf(entry.lastModifiedMs, file.lastModified())
+            val modTime = maxOf(entry.lastModifiedMs, entry.cachedAtMs)
             itemsWithTime.add(
                 StreamItem(
                     url = entry.videoId,

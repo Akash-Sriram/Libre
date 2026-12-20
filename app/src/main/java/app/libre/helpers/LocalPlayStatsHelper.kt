@@ -54,6 +54,24 @@ object LocalPlayStatsHelper {
         }
     }
 
+    suspend fun toggleFavorite(rawIdOrPath: String?): Boolean = withContext(Dispatchers.IO) {
+        val key = normalizeKey(rawIdOrPath.orEmpty())
+        if (key.isEmpty()) return@withContext false
+        runCatching {
+            val next = DatabaseHolder.Database.localPlayStatsDao().toggleFavorite(key)
+            _statsVersion.value = _statsVersion.value + 1L
+            next
+        }.getOrDefault(false)
+    }
+
+    suspend fun isFavorite(rawIdOrPath: String?): Boolean = withContext(Dispatchers.IO) {
+        val key = normalizeKey(rawIdOrPath.orEmpty())
+        if (key.isEmpty()) return@withContext false
+        runCatching {
+            DatabaseHolder.Database.localPlayStatsDao().getByKey(key)?.isFavorite ?: false
+        }.getOrDefault(false)
+    }
+
     suspend fun loadPlayStatsMap(): Map<String, LocalPlayStats> = withContext(Dispatchers.IO) {
         runCatching {
             DatabaseHolder.Database.localPlayStatsDao().getAll().associateBy { it.trackKey }

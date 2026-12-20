@@ -622,6 +622,25 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         binding.albumAndYear.text = albumYearText
         binding.albumAndYear.isVisible = albumYearText.isNotBlank()
+
+        val activeId = currentVideoId.toID()
+        val hasLocalCopy = activeId.startsWith("/") ||
+            app.libre.helpers.LocalAudioMatcher.getLocalPath(activeId) != null
+        val sourceLabel = when {
+            hasLocalCopy -> getString(R.string.source_offline_label)
+            JioSaavnHelper.isJioSaavn(activeId, false) -> getString(R.string.source_jiosaavn_label)
+            PlayingQueue.getCurrent()?.source == "ytm" -> getString(R.string.source_ytm_label)
+            activeId.isNotBlank() -> getString(R.string.source_youtube_label)
+            else -> ""
+        }
+        binding.playbackSourceBadge.text = sourceLabel
+        binding.playbackSourceBadge.isVisible = sourceLabel.isNotBlank()
+        val sourceTint = if (hasLocalCopy) {
+            ThemeHelper.getThemeColor(requireContext(), androidx.appcompat.R.attr.colorPrimary)
+        } else {
+            ThemeHelper.getThemeColor(requireContext(), com.google.android.material.R.attr.colorOnSurfaceVariant)
+        }
+        binding.playbackSourceBadge.setTextColor(sourceTint)
         binding.albumAndYear.setOnClickListener {
             val currentItem = PlayingQueue.getCurrent() ?: return@setOnClickListener
             val candidateAlbumId = currentItem.albumId
@@ -960,16 +979,19 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         if (isShowingLyrics) {
             // Switch back to thumbnail
-            binding.lyricsContainer.visibility = android.view.View.GONE
+            binding.lyricsContainer.visibility = android.view.View.INVISIBLE
             binding.thumbnail.parent.let { if (it is android.view.View) it.visibility = android.view.View.VISIBLE }
         } else {
             // Switch to lyrics
-            binding.thumbnail.parent.let { if (it is android.view.View) it.visibility = android.view.View.GONE }
+            binding.thumbnail.parent.let { if (it is android.view.View) it.visibility = android.view.View.INVISIBLE }
             binding.lyricsContainer.visibility = android.view.View.VISIBLE
+            binding.lyricsContainer.requestLayout()
 
             // Check if we already have the lyrics for this song loaded
             if (lyricsFetchedVideoId != videoId) {
                 loadLyrics(currentVideo, videoId)
+            } else {
+                updateActiveLyricsLine(playerController?.currentPosition ?: 0L)
             }
         }
     }
@@ -977,9 +999,9 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     private fun loadLyrics(currentVideo: StreamItem, videoId: String) {
         val binding = _binding ?: return
         binding.progress.visibility = android.view.View.VISIBLE
-        binding.lyricsRecycler.visibility = android.view.View.GONE
-        binding.plainLyricsScroll.visibility = android.view.View.GONE
-        binding.noLyricsLayout.visibility = android.view.View.GONE
+        binding.lyricsRecycler.visibility = android.view.View.INVISIBLE
+        binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+        binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
 
         lifecycleScope.launch {
             var syncedLrc: String? = null
@@ -994,7 +1016,10 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                 app.libre.helpers.LocalLyricsHelper.findLocalLyrics(videoId)
             }
             if (localLyrics != null) {
-                if (localLyrics.contains("[") && localLyrics.contains("]")) {
+                val hasLrcTimestamps = Regex("""\[\d+:\d+(?:\.\d+)?\]""").containsMatchIn(localLyrics) ||
+                    localLyrics.contains("start_ms:") ||
+                    localLyrics.contains("start_ms :")
+                if (hasLrcTimestamps) {
                     syncedLrc = localLyrics
                 } else {
                     plainText = localLyrics
@@ -1114,19 +1139,49 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                         }
                     })
                     binding.lyricsRecycler.visibility = android.view.View.VISIBLE
-                    binding.plainLyricsScroll.visibility = android.view.View.GONE
-                    binding.noLyricsLayout.visibility = android.view.View.GONE
+                    binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+                    binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
+                    binding.lyricsRecycler.post {
+                        val r = _binding?.lyricsRecycler ?: return@post
+                        if (r.width > 0 && r.height > 0) {
+                            r.measure(
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.width, android.view.View.MeasureSpec.EXACTLY),
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.height, android.view.View.MeasureSpec.EXACTLY)
+                            )
+                            r.layout(r.left, r.top, r.right, r.bottom)
+                        }
+                        updateActiveLyricsLine(playerController?.currentPosition ?: 0L)
+                    }
                 } else if (plainText != null) {
-                    binding.plainLyricsText.text = plainText
-                    binding.plainLyricsScroll.visibility = android.view.View.VISIBLE
-                    binding.lyricsRecycler.visibility = android.view.View.GONE
-                    binding.noLyricsLayout.visibility = android.view.View.GONE
+                    val plainLines = plainText.lines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .map { SyncedLine(-1L, it) }
                     syncedLines = emptyList()
                     syncedAdapter = null
+                    binding.lyricsRecycler.itemAnimator = null
+                    binding.lyricsRecycler.clipToPadding = false
+                    binding.lyricsRecycler.setPadding(0, 32, 0, 32)
+                    binding.lyricsRecycler.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(requireContext())
+                    binding.lyricsRecycler.adapter = SyncedLyricsAdapter(plainLines, isPlainMode = true) {}
+                    binding.lyricsRecycler.clearOnScrollListeners()
+                    binding.lyricsRecycler.visibility = android.view.View.VISIBLE
+                    binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+                    binding.noLyricsLayout.visibility = android.view.View.INVISIBLE
+                    binding.lyricsRecycler.post {
+                        val r = _binding?.lyricsRecycler ?: return@post
+                        if (r.width > 0 && r.height > 0) {
+                            r.measure(
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.width, android.view.View.MeasureSpec.EXACTLY),
+                                android.view.View.MeasureSpec.makeMeasureSpec(r.height, android.view.View.MeasureSpec.EXACTLY)
+                            )
+                            r.layout(r.left, r.top, r.right, r.bottom)
+                        }
+                    }
                 } else {
                     binding.noLyricsLayout.visibility = android.view.View.VISIBLE
-                    binding.plainLyricsScroll.visibility = android.view.View.GONE
-                    binding.lyricsRecycler.visibility = android.view.View.GONE
+                    binding.plainLyricsScroll.visibility = android.view.View.INVISIBLE
+                    binding.lyricsRecycler.visibility = android.view.View.INVISIBLE
                     syncedLines = emptyList()
                     syncedAdapter = null
                 }
@@ -1175,7 +1230,12 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                         val sec = match.groupValues[2].toLongOrNull() ?: 0L
                         val msStr = match.groupValues[3]
                         var ms = msStr.toLongOrNull() ?: 0L
-                        if (msStr.length == 2) ms *= 10 // Convert .34 to 340ms
+                        ms = when (msStr.length) {
+                            1 -> ms * 100
+                            2 -> ms * 10
+                            3 -> ms
+                            else -> msStr.take(3).toLongOrNull() ?: 0L
+                        }
                         val timeMs = ((min * 60 + sec) * 1000 + ms + offsetMs).coerceAtLeast(0L)
                         lines.add(SyncedLine(timeMs, text))
                     }
@@ -1226,6 +1286,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
     class SyncedLyricsAdapter(
         private val lines: List<SyncedLine>,
+        private val isPlainMode: Boolean = false,
         private val onLineClick: (SyncedLine) -> Unit
     ) : androidx.recyclerview.widget.RecyclerView.Adapter<SyncedLyricsAdapter.ViewHolder>() {
 
@@ -1249,9 +1310,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT
                 )
-                setPadding(32, 18, 32, 18)
+                setPadding(40, 22, 40, 22)
                 gravity = android.view.Gravity.CENTER_HORIZONTAL
-                setLineSpacing(0f, 1.25f)
+                textSize = 20f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setLineSpacing(0f, 1.3f)
             }
             return ViewHolder(textView)
         }
@@ -1280,31 +1343,26 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
         private fun applyLineState(holder: ViewHolder, isCurrent: Boolean, animate: Boolean) {
             val context = holder.textView.context
-            val primaryColor = ThemeHelper.getThemeColor(context, android.R.attr.textColorPrimary)
-            val inactiveColor = androidx.core.graphics.ColorUtils.setAlphaComponent(primaryColor, (0.35f * 255).toInt())
-
-            val targetAlpha = if (isCurrent) 1.0f else 0.35f
-            val targetScale = if (isCurrent) 1.06f else 1.0f
-            val targetSize = if (isCurrent) 23f else 19f
-            val targetColor = if (isCurrent) primaryColor else inactiveColor
-            val targetTypeface = if (isCurrent) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-
-            holder.textView.typeface = targetTypeface
-            holder.textView.setTextColor(targetColor)
-            holder.textView.textSize = targetSize
-
-            if (animate) {
-                holder.textView.animate()
-                    .alpha(targetAlpha)
-                    .scaleX(targetScale)
-                    .scaleY(targetScale)
-                    .setDuration(220)
-                    .start()
-            } else {
-                holder.textView.alpha = targetAlpha
-                holder.textView.scaleX = targetScale
-                holder.textView.scaleY = targetScale
+            val activeColor = ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurface)
+            if (isPlainMode) {
+                holder.textView.typeface = android.graphics.Typeface.DEFAULT
+                holder.textView.setTextColor(activeColor)
+                holder.textView.textSize = 18f
+                holder.textView.alpha = 0.9f
+                holder.textView.scaleX = 1.0f
+                holder.textView.scaleY = 1.0f
+                return
             }
+            val inactiveColor = ThemeHelper.getThemeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant)
+
+            val targetAlpha = if (isCurrent) 1.0f else 0.38f
+            val targetColor = if (isCurrent) activeColor else inactiveColor
+
+            holder.textView.animate().cancel()
+            holder.textView.setTextColor(targetColor)
+            holder.textView.alpha = targetAlpha
+            holder.textView.scaleX = 1.0f
+            holder.textView.scaleY = 1.0f
         }
 
         override fun getItemCount(): Int = lines.size

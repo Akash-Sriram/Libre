@@ -24,4 +24,20 @@
         <item>@string/sort_album_az</item>
         <item>@string/sort_album_za</item>
     </string-array>
+
+    <string-array name="crossfadeOptions">
+        <item>@string/crossfade_off</item>
+        <item>@string/crossfade_1s</item>
+        <item>@string/crossfade_2s</item>
+        <item>@string/crossfade_3s</item>
+        <item>@string/crossfade_5s</item>
+    </string-array>
+
+    <string-array name="crossfadeOptionValues">
+        <item>0</item>
+        <item>1000</item>
+        <item>2000</item>
+        <item>3000</item>
+        <item>5000</item>
+    </string-array>
 </resources>

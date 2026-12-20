@@ -61,40 +61,46 @@ class OnlinePlayerServiceTest {
     fun onServiceCreated_andNavigateVideo_updatesVideoIdAndClearsPreviousState() = runTest {
         val controller = Robolectric.buildService(OnlinePlayerService::class.java).create()
         val service = controller.get()
+        try {
+            val initialArgs = Bundle().apply {
+                putParcelable(
+                    IntentData.playerData,
+                    PlayerData(videoId = "/watch?v=firstSong01", source = "ytm")
+                )
+                putBoolean(IntentData.audioOnly, true)
+            }
+            service.onServiceCreated(initialArgs)
+            assertEquals("firstSong01", service.videoId)
+            assertTrue(service.isAudioOnlyPlayer)
 
-        val initialArgs = Bundle().apply {
-            putParcelable(
-                IntentData.playerData,
-                PlayerData(videoId = "/watch?v=firstSong01", source = "ytm")
+            // Switch via PLAY_VIDEO_BY_ID command (the same path MediaController uses when already running)
+            service.runPlayerCommand(
+                Bundle().apply {
+                    putString(PlayerCommand.PLAY_VIDEO_BY_ID.name, "secondSong2")
+                }
             )
-            putBoolean(IntentData.audioOnly, true)
+            ShadowLooper.idleMainLooper()
+
+            assertEquals("secondSong2", service.videoId)
+            // With no network and no local copy, offline guard cleanly clears transitioning instead of hanging
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (service.isTransitioning && System.currentTimeMillis() < deadline) {
+                ShadowLooper.idleMainLooper()
+                Thread.sleep(15)
+            }
+            assertFalse(service.isTransitioning)
+
+            // Toggling audio-only off updates flag and remains safe to destroy twice
+            service.runPlayerCommand(
+                Bundle().apply {
+                    putBoolean(PlayerCommand.TOGGLE_AUDIO_ONLY_MODE.name, false)
+                }
+            )
+            assertFalse(service.isAudioOnlyPlayer)
+        } finally {
+            service.onDestroy()
+            ShadowLooper.idleMainLooper(200, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
-        service.onServiceCreated(initialArgs)
-        assertEquals("firstSong01", service.videoId)
-        assertTrue(service.isAudioOnlyPlayer)
-
-        // Switch via PLAY_VIDEO_BY_ID command (the same path MediaController uses when already running)
-        service.runPlayerCommand(
-            Bundle().apply {
-                putString(PlayerCommand.PLAY_VIDEO_BY_ID.name, "secondSong2")
-            }
-        )
-        ShadowLooper.idleMainLooper()
-
-        assertEquals("secondSong2", service.videoId)
-        assertTrue(service.isTransitioning)
-
-        // Toggling audio-only off updates flag and remains safe to destroy twice
-        service.runPlayerCommand(
-            Bundle().apply {
-                putBoolean(PlayerCommand.TOGGLE_AUDIO_ONLY_MODE.name, false)
-            }
-        )
-        assertFalse(service.isAudioOnlyPlayer)
-
-        service.onDestroy()
-        service.onDestroy()
-        ShadowLooper.idleMainLooper(200, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     @Test

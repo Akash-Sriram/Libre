@@ -332,26 +332,8 @@
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 
-    <!--
-        Theme for RecognitionOverlayActivity:
-        Fully transparent window so the user's current app/website shows behind
-        the scrim. The floating card is drawn by our layout, not the window chrome.
-    -->
-    <style name="Theme.Libre.RecognitionOverlay" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:colorBackgroundCacheHint">@null</item>
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:windowActionBar">false</item>
-        <item name="android:backgroundDimEnabled">false</item>
-        <item name="android:windowAnimationStyle">@null</item>
-        <item name="android:windowIsFloating">false</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
-    </style>
-
-    <!-- Recognition card: rounded top corners only, flat bottom (edge-to-edge bottom sheet) -->
-    <style name="ShapeAppearance.Recognition.BottomSheet" parent="">
+    <!-- Bottom sheet card: rounded top corners only, flat bottom (edge-to-edge) -->
+    <style name="ShapeAppearance.Libre.BottomSheet" parent="">
         <item name="cornerFamilyTopLeft">rounded</item>
         <item name="cornerFamilyTopRight">rounded</item>
         <item name="cornerFamilyBottomLeft">cut</item>
@@ -372,11 +354,29 @@
     <!-- One UI 8.5 Bottom Sheet Styling: 28dp rounded top corners -->
     <style name="Theme.Libre.BottomSheetDialog" parent="Theme.Material3.DayNight.BottomSheetDialog">
         <item name="bottomSheetStyle">@style/Widget.Libre.BottomSheet</item>
+        <item name="colorPrimary">#006A67</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#8CF5EE</item>
+        <item name="colorOnPrimaryContainer">#00201F</item>
+        <item name="colorSecondary">#4A6362</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#CCE8E6</item>
+        <item name="colorOnSecondaryContainer">#051F1E</item>
+        <item name="colorSurface">#FBFDFA</item>
+        <item name="colorOnSurface">#191C1C</item>
+        <item name="colorSurfaceVariant">#DAE5E3</item>
+        <item name="colorOnSurfaceVariant">#3F4948</item>
+        <item name="colorOutline">#6F7978</item>
+        <item name="colorSurfaceContainerLowest">#FFFFFF</item>
+        <item name="colorSurfaceContainerLow">#F2F5F3</item>
+        <item name="colorSurfaceContainer">#ECEFEC</item>
+        <item name="colorSurfaceContainerHigh">#E6EAE7</item>
+        <item name="colorSurfaceContainerHighest">#E0E5E2</item>
     </style>
 
     <style name="Widget.Libre.BottomSheet" parent="Widget.Material3.BottomSheet">
-        <item name="shapeAppearance">@style/ShapeAppearance.Recognition.BottomSheet</item>
-        <item name="shapeAppearanceOverlay">@style/ShapeAppearance.Recognition.BottomSheet</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.Libre.BottomSheet</item>
+        <item name="shapeAppearanceOverlay">@style/ShapeAppearance.Libre.BottomSheet</item>
     </style>
 
 </resources>

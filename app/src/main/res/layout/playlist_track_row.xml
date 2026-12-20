@@ -96,13 +96,14 @@
                 android:gravity="center_vertical|end"
                 android:orientation="horizontal">
 
-                <View
+                <ImageView
                     android:id="@+id/offlineDot"
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
                     android:layout_marginEnd="5dp"
-                    android:background="@drawable/circle"
-                    android:backgroundTint="#00B368"
+                    android:contentDescription="@string/source_offline_label"
+                    android:src="@drawable/ic_download_filled"
+                    app:tint="@color/offline_status_green"
                     android:visibility="gone"
                     tools:visibility="visible" />
 
@@ -110,8 +111,8 @@
                     android:id="@+id/downloadBadge"
                     android:layout_width="14dp"
                     android:layout_height="14dp"
-                    android:layout_marginEnd="4dp"
-                    android:contentDescription="@null"
+                    android:layout_marginEnd="5dp"
+                    android:contentDescription="@string/saved_in_playlist"
                     android:visibility="gone"
                     tools:srcCompat="@drawable/ic_bookmark"
                     tools:visibility="visible" />
@@ -125,7 +126,7 @@
                     android:paddingHorizontal="6dp"
                     android:paddingVertical="2dp"
                     android:textColor="?attr/colorPrimary"
-                    android:textSize="10.5sp"
+                    android:textSize="10sp"
                     android:visibility="gone"
                     tools:text="JioSaavn" />
 

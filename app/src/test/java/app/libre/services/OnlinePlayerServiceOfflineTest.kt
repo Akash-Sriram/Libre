@@ -42,12 +42,14 @@ class OnlinePlayerServiceOfflineTest {
     fun setUp() {
         LocalAudioMatcher.clearForTesting()
         PlayingQueue.clear()
+        PlayingQueue.repeatMode = Player.REPEAT_MODE_OFF
         service = Robolectric.buildService(OnlinePlayerService::class.java).create().get()
     }
 
     @After
     fun tearDown() {
         PlayingQueue.clear()
+        PlayingQueue.repeatMode = Player.REPEAT_MODE_OFF
         LocalAudioMatcher.clearForTesting()
         service.onDestroy()
         ShadowLooper.idleMainLooper()

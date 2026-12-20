@@ -191,21 +191,12 @@ class SearchResultsAdapter(
             watchProgress.setWatchProgressLength(videoId, item.duration)
 
             val isInPlaylist = app.libre.helpers.LocalPlaylistsCache.isSongInAnyPlaylist(item.toStreamItem())
-            val isOfflineSynced = isLocalOffline || app.libre.helpers.LocalAudioMatcher.getLocalPathFast(
-                videoId,
-                item.title.orEmpty(),
-                item.uploaderName.orEmpty()
-            ) != null
+            val isOfflineSynced = isLocalOffline || app.libre.helpers.LocalAudioMatcher.getLocalPath(videoId) != null
             offlineDot.isVisible = isOfflineSynced
 
-            if (isInPlaylist) {
-                downloadBadge.setImageResource(R.drawable.ic_bookmark)
-                downloadBadge.setColorFilter(app.libre.helpers.ThemeHelper.getThemeColor(activity, androidx.appcompat.R.attr.colorPrimary))
-                downloadBadge.isVisible = true
-            } else {
-                downloadBadge.clearColorFilter()
-                downloadBadge.isGone = true
-            }
+            // Search rows already show the quickAdd checkmark when saved; avoid duplicating bookmark + check
+            downloadBadge.clearColorFilter()
+            downloadBadge.isGone = true
 
             quickAddBtn.isVisible = true
             if (isInPlaylist) {

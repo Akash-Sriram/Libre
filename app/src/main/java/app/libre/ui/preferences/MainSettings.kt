@@ -163,22 +163,6 @@ class MainSettings : BasePreferenceFragment() {
             true
         }
 
-        // Capture Google Song Search Notifications
-        findPreference<SwitchPreferenceCompat>("capture_google_song_notifications")?.setOnPreferenceChangeListener { _, newValue ->
-            val enabled = newValue as? Boolean ?: true
-            if (enabled) {
-                val ctx = context ?: return@setOnPreferenceChangeListener true
-                val isGranted = androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
-                if (!isGranted) {
-                    Toast.makeText(ctx, R.string.notification_permission_required, Toast.LENGTH_LONG).show()
-                    try {
-                        startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    } catch (_: Exception) {}
-                }
-            }
-            true
-        }
-
         // Open Supported Links in Libre
         findPreference<Preference>("open_supported_links")?.setOnPreferenceClickListener {
             val ctx = context ?: return@setOnPreferenceClickListener true

@@ -171,4 +171,59 @@ class OfflineLibraryHelperTest {
         assertEquals(listOf("/m/1.mp3", "/m/2.mp3"), sections.mostPlayed.map { it.url })
         assertEquals(4, sections.allTracks.size)
     }
+
+    @Test
+    fun localPlaylistsCache_matchesExactVideoIdOnlyAndDoesNotCrossMatchYtAndJioSaavn() {
+        val ytItem = StreamItem(url = "yt123456789", title = "Oru Paadhi Kadhavu", albumName = "Thaandavam", uploaderName = "G. V. Prakash")
+        val jioItem = StreamItem(url = "jsa_song_999_token", title = "Oru Paadhi Kadhavu", albumName = "Thaandavam", uploaderName = "G. V. Prakash")
+        val canonicalYt = DuplicateAudioMatcher.resolveCanonicalTrackSync(ytItem)
+
+        LocalPlaylistsCache.setCacheForTesting(
+            listOf(
+                CachedPlaylistData(
+                    playlist = app.libre.db.obj.LocalPlaylist(id = 1, name = "Favorites"),
+                    songCount = 1,
+                    rawVideoIds = setOf("yt123456789"),
+                    titleMap = mapOf(canonicalYt.cleanTitle to listOf(canonicalYt)),
+                    canonicalTracks = listOf(canonicalYt)
+                )
+            )
+        )
+
+        org.junit.Assert.assertTrue(LocalPlaylistsCache.isSongInAnyPlaylist(ytItem))
+        org.junit.Assert.assertFalse(LocalPlaylistsCache.isSongInAnyPlaylist(jioItem))
+
+        val displayJio = LocalPlaylistsCache.getDisplayItemsSync(listOf(jioItem))
+        assertEquals(1, displayJio.size)
+        org.junit.Assert.assertFalse(displayJio.first().isAlreadyInPlaylist)
+
+        LocalPlaylistsCache.setCacheForTesting(emptyList())
+    }
+
+    @Test
+    fun `buildRediscoverTracks excludes recent and most played and prioritizes unplayed distinct albums`() {
+        val tRecent = StreamItem(url = "id1", title = "Recent", albumName = "Album1", thumbnail = "art1")
+        val tMost = StreamItem(url = "id2", title = "Most", albumName = "Album2", thumbnail = "art2")
+        val tOld = StreamItem(url = "id3", title = "Old", albumName = "Album3", thumbnail = "art3")
+        val tUnplayed = StreamItem(url = "id4", title = "Unplayed", albumName = "Album4", thumbnail = "art4")
+        val tSameAlbum = StreamItem(url = "id5", title = "Unplayed2", albumName = "Album4", thumbnail = "art5")
+
+        val stats = mapOf(
+            "id3" to app.libre.db.obj.LocalPlayStats("id3", playCount = 3, lastPlayedAtMs = 100L)
+        )
+        val rediscover = OfflineLibraryHelper.buildRediscoverTracks(
+            tracks = listOf(tRecent, tMost, tOld, tUnplayed, tSameAlbum),
+            playStats = stats,
+            recent = listOf(tRecent),
+            mostPlayed = listOf(tMost),
+            limit = 10
+        )
+
+        val ids = rediscover.map { it.url }
+        org.junit.Assert.assertFalse("id1" in ids)
+        org.junit.Assert.assertFalse("id2" in ids)
+        assertEquals(2, rediscover.size)
+        org.junit.Assert.assertTrue(rediscover.first().url in setOf("id4", "id5"))
+        assertEquals("id3", rediscover.last().url)
+    }
 }

@@ -7,12 +7,15 @@ import app.libre.ui.adapters.OfflineGroupEntry
 import java.io.File
 import java.util.Locale
 
-enum class OfflinePivot { HOME, TRACKS, ALBUMS, ARTISTS, FOLDERS, RECENT, LOCAL_ONLY }
+enum class OfflinePivot { HOME, TRACKS, ALBUMS, ARTISTS, FOLDERS, GENRES, YEARS, RECENT, LOCAL_ONLY }
+
+enum class OfflineSortOrder { TITLE_AZ, DATE_ADDED_DESC, ARTIST_AZ, ALBUM_AZ, YEAR_DESC, DURATION_DESC }
 
 data class OfflineHomeSections(
     val recent: List<StreamItem>,
     val mostPlayed: List<StreamItem>,
-    val allTracks: List<StreamItem>
+    val allTracks: List<StreamItem>,
+    val favorites: List<StreamItem> = emptyList()
 )
 
 /**
@@ -93,20 +96,38 @@ object OfflineLibraryHelper {
                     val folderName = File(path).parentFile?.name?.takeIf { it.isNotBlank() } ?: "Music"
                     addTrackToGroup(folderName, folderName, item, trackKey)
                 }
+                OfflinePivot.GENRES -> {
+                    val rawGenre = tags?.genre?.trim().orEmpty()
+                    val genre = rawGenre.takeIf { it.isNotBlank() } ?: "Unknown Genre"
+                    addTrackToGroup(genre.lowercase(Locale.US), genre, item, trackKey)
+                }
+                OfflinePivot.YEARS -> {
+                    val rawYear = tags?.year?.trim().orEmpty()
+                    val year = Regex("""\d{4}""").find(rawYear)?.value ?: "Unknown Year"
+                    addTrackToGroup(year, year, item, trackKey)
+                }
                 OfflinePivot.HOME, OfflinePivot.TRACKS, OfflinePivot.RECENT, OfflinePivot.LOCAL_ONLY -> Unit
             }
         }
 
         val q = rawQuery?.trim().orEmpty()
-        return grouped.entries
+        val entries = grouped.entries
             .map { (groupKey, groupTracks) ->
                 val title = canonicalDisplayNames[groupKey] ?: groupKey
                 val countLabel = if (groupTracks.size == 1) "1 song" else "${groupTracks.size} songs"
+                val subtitle = if (pivot == OfflinePivot.ALBUMS) {
+                    val firstVid = groupTracks.firstOrNull()?.url.orEmpty().toID()
+                    val albumArtist = LocalAudioMatcher.getTags(firstVid, groupTracks.firstOrNull()?.title)
+                        ?.albumArtist?.trim()?.takeIf { it.isNotBlank() }
+                    if (albumArtist != null) "$albumArtist • $countLabel" else countLabel
+                } else {
+                    countLabel
+                }
                 val thumb = groupTracks.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail.orEmpty()
                 OfflineGroupEntry(
                     key = "${pivot.name}:$groupKey",
                     title = title,
-                    subtitle = countLabel,
+                    subtitle = subtitle,
                     thumbnailUrl = thumb,
                     tracks = groupTracks
                 )
@@ -121,7 +142,29 @@ object OfflineLibraryHelper {
                         LocalAudioMatcher.matchesFoldedQuery(haystack, q)
                     }
             }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        return if (pivot == OfflinePivot.YEARS) {
+            entries.sortedByDescending { it.title }
+        } else {
+            entries.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        }
+    }
+
+    fun sortTrackList(
+        tracks: List<StreamItem>,
+        sortOrder: OfflineSortOrder,
+        modifiedTimestamps: Map<String, Long>
+    ): List<StreamItem> {
+        return when (sortOrder) {
+            OfflineSortOrder.TITLE_AZ -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title.orEmpty() })
+            OfflineSortOrder.DATE_ADDED_DESC -> tracks.sortedByDescending { modifiedTimestamps[it.url.orEmpty().toID()] ?: 0L }
+            OfflineSortOrder.ARTIST_AZ -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.uploaderName.orEmpty() })
+            OfflineSortOrder.ALBUM_AZ -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.albumName.orEmpty() })
+            OfflineSortOrder.YEAR_DESC -> tracks.sortedByDescending { item ->
+                val vid = item.url.orEmpty().toID()
+                LocalAudioMatcher.getTags(vid, item.title)?.year?.toIntOrNull() ?: 0
+            }
+            OfflineSortOrder.DURATION_DESC -> tracks.sortedByDescending { it.duration ?: 0L }
+        }
     }
 
     fun filterTrackList(
@@ -232,10 +275,60 @@ object OfflineLibraryHelper {
             .take(maxQuickItems)
             .map { it.first }
 
+        val favorites = tracks.filter { item ->
+            val vid = item.url.orEmpty().toID()
+            playStats[vid]?.isFavorite == true
+        }
+
         return OfflineHomeSections(
             recent = recent,
             mostPlayed = mostPlayed,
-            allTracks = tracks
+            allTracks = tracks,
+            favorites = favorites
         )
+    }
+
+    /**
+     * Picks distinct-album tracks the user hasn't heard recently, excluding tracks already
+     * featured in [recent] or [mostPlayed].
+     */
+    fun buildRediscoverTracks(
+        tracks: List<StreamItem>,
+        playStats: Map<String, LocalPlayStats>,
+        recent: List<StreamItem>,
+        mostPlayed: List<StreamItem>,
+        limit: Int = 10
+    ): List<StreamItem> {
+        val excludeIds = (recent + mostPlayed).mapTo(HashSet()) { it.url.orEmpty().toID() }
+        val candidates = tracks.filter { item ->
+            val vid = item.url.orEmpty().toID()
+            vid !in excludeIds && !item.thumbnail.isNullOrBlank()
+        }
+        val pool = if (candidates.isNotEmpty()) candidates else tracks.filter { !it.thumbnail.isNullOrBlank() }
+        return pool
+            .shuffled()
+            .distinctBy { it.albumName?.takeIf { a -> a.isNotBlank() } ?: it.url }
+            .sortedWith(
+                compareBy<StreamItem> { playStats[it.url.orEmpty().toID()]?.playCount ?: 0 }
+                    .thenBy { playStats[it.url.orEmpty().toID()]?.lastPlayedAtMs ?: 0L }
+            )
+            .take(limit)
+    }
+
+    /**
+     * Groups tracks by decade (e.g. 1990s, 2000s, 2010s) and returns one smart-shuffled decade mix.
+     */
+    fun buildDecadeMix(tracks: List<StreamItem>): List<StreamItem> {
+        val byDecade = linkedMapOf<Int, MutableList<StreamItem>>()
+        for (item in tracks) {
+            val vid = item.url.orEmpty().toID()
+            val rawYear = LocalAudioMatcher.getTags(vid, item.title)?.year.orEmpty()
+            val year = Regex("""\d{4}""").find(rawYear)?.value?.toIntOrNull() ?: continue
+            val decade = (year / 10) * 10
+            byDecade.getOrPut(decade) { mutableListOf() }.add(item)
+        }
+        val eligible = byDecade.values.filter { it.size >= 5 }.ifEmpty { byDecade.values.toList() }
+        val picked = eligible.randomOrNull() ?: tracks
+        return app.libre.util.PlayingQueue.smartShuffleList(picked)
     }
 }

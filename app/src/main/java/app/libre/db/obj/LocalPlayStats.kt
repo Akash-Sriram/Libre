@@ -12,5 +12,6 @@ data class LocalPlayStats(
     @PrimaryKey
     val trackKey: String,
     val playCount: Int = 0,
-    val lastPlayedAtMs: Long = 0L
+    val lastPlayedAtMs: Long = 0L,
+    val isFavorite: Boolean = false
 )

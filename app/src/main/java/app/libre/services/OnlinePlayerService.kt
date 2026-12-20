@@ -112,6 +112,24 @@ open class OnlinePlayerService : AbstractPlayerService() {
     private var startPausedOnLaunch = false
     private var restorePositionMsOnLaunch = 0L
     private var isCurrentTrackOffline = false
+    private var audioStreamIndex = 0
+    private var playCountJob: kotlinx.coroutines.Job? = null
+    private var crossfadeJob: kotlinx.coroutines.Job? = null
+    private var targetTrackVolume: Float = 1f
+
+    private fun schedulePlayCount(trackId: String?) {
+        playCountJob?.cancel()
+        val id = trackId?.takeIf { it.isNotBlank() } ?: return
+        playCountJob = scope.launch {
+            kotlinx.coroutines.delay(PLAY_COUNT_THRESHOLD_MS)
+            val stillPlaying = withContext(Dispatchers.Main) {
+                videoId == id && exoPlayer?.isPlaying == true
+            }
+            if (stillPlaying) {
+                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(id)
+            }
+        }
+    }
 
     private fun persistPlaybackSnapshot() {
         if (!hasVideoId() || PlayingQueue.isEmpty()) return
@@ -133,21 +151,31 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
             ) {
                 videoId = transitionedId
-                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(transitionedId)
+                audioStreamIndex = 0
+                isCurrentTrackOffline = transitionedId.startsWith("/") ||
+                    app.libre.helpers.LocalAudioMatcher.getLocalPath(transitionedId) != null
                 PlayingQueue.getItem(transitionedId)?.let { PlayingQueue.updateCurrent(it) }
                 updatePlaylistMetadata {
                     setExtras(Bundle().apply {
                         putString(IntentData.videoId, transitionedId)
                     })
                 }
+                schedulePlayCount(transitionedId)
                 prefetchNextTrack()
                 persistPlaybackSnapshot()
+                val transitionedPath = if (transitionedId.startsWith("/")) transitionedId else app.libre.helpers.LocalAudioMatcher.getLocalPath(transitionedId)
+                applyTrackVolumeAndCrossfade(transitionedPath, animateFadeIn = true)
             }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (!isPlaying && PlayingQueue.isNotEmpty()) {
-                persistPlaybackSnapshot()
+            if (isPlaying) {
+                schedulePlayCount(videoId)
+            } else {
+                playCountJob?.cancel()
+                if (PlayingQueue.isNotEmpty()) {
+                    persistPlaybackSnapshot()
+                }
             }
         }
 
@@ -177,8 +205,33 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
             val isHttpError = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
                     || errorMsg.contains("403")
+                    || errorMsg.contains("404")
                     || errorMsg.contains("Response code: 403")
+                    || errorMsg.contains("Response code: 404")
                     || error.cause?.message?.contains("403") == true
+
+            // JioSaavn progressive bitrate step-down (320 -> 160 -> 96 kbps) on HTTP/IO errors
+            val availableAudio = streams?.audioStreams.orEmpty()
+            if (isHttpError && availableAudio.size > audioStreamIndex + 1 &&
+                app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId)
+            ) {
+                audioStreamIndex += 1
+                val fallbackStream = availableAudio[audioStreamIndex]
+                val currentPos = exoPlayer?.currentPosition ?: 0L
+                Log.i("OnlinePlayerService", "JioSaavn stream failed for $videoId; stepping down to ${fallbackStream.quality}")
+                exoPlayer?.apply {
+                    val mediaItem = createMediaItem(
+                        fallbackStream.url.orEmpty().toUri(),
+                        fallbackStream.mimeType ?: MimeTypes.AUDIO_UNKNOWN,
+                        streams!!
+                    )
+                    setMediaItem(mediaItem)
+                    if (currentPos > 0L) seekTo(currentPos)
+                    prepare()
+                    play()
+                }
+                return
+            }
 
             if (isHttpError && !isRecoveringFromError && videoId.length == 11) {
                 isRecoveringFromError = true
@@ -280,11 +333,12 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 videoId
             } else {
                 app.libre.helpers.LocalAudioMatcher.getLocalPathAsync(videoId)
-                    ?: currentQueueItem?.title?.let { app.libre.helpers.LocalAudioMatcher.getLocalPathByTitle(it, currentQueueItem.uploaderName.orEmpty()) }
             }
 
             if (localPath != null) {
                 // LOCAL FILE EXISTS — play instantly with cached/local metadata with ZERO network calls!
+                isCurrentTrackOffline = true
+                audioStreamIndex = 0
                 app.libre.helpers.LocalAudioMatcher.registerTitleMatch(videoId, localPath)
                 streams = buildLocalStreams(videoId, localPath, currentQueueItem)
 
@@ -299,7 +353,6 @@ open class OnlinePlayerService : AbstractPlayerService() {
                     setStreamSource()   // setStreamSource sees localPath and routes to local file
                     configurePlayer(timestampMs)
                 }
-                app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(videoId)
                 return@launch
             }
 
@@ -311,7 +364,24 @@ open class OnlinePlayerService : AbstractPlayerService() {
                         playNextVideo(nextId)
                     } else {
                         isTransitioning = false
-                        toastFromMainThread(getString(R.string.error))
+                        toastFromMainThread(getString(R.string.local_file_missing))
+                    }
+                }
+                return@launch
+            }
+
+            isCurrentTrackOffline = false
+            audioStreamIndex = 0
+
+            // Offline guard: in mixed playlists without internet, skip cleanly instead of hanging/toasting raw errors
+            if (!app.libre.helpers.NetworkHelper.isNetworkAvailable(this@OnlinePlayerService)) {
+                withContext(Dispatchers.Main) {
+                    val nextLocal = findNextPlayableOfflineTrack(videoId)
+                    if (nextLocal != null) {
+                        playNextVideo(nextLocal)
+                    } else {
+                        isTransitioning = false
+                        toastFromMainThread(getString(R.string.no_internet_playback))
                     }
                 }
                 return@launch
@@ -378,8 +448,25 @@ open class OnlinePlayerService : AbstractPlayerService() {
     }
 
     override fun onDestroy() {
+        playCountJob?.cancel()
         persistPlaybackSnapshot()
         super.onDestroy()
+    }
+
+    private fun findNextPlayableOfflineTrack(currentId: String): String? {
+        val snapshot = PlayingQueue.getStreams()
+        if (snapshot.isEmpty()) return null
+        val startIdx = snapshot.indexOfFirst { it.url?.toID() == currentId.toID() }
+        for (offset in 1 until snapshot.size) {
+            val idx = if (startIdx >= 0) (startIdx + offset) % snapshot.size else offset
+            val candidate = snapshot[idx]
+            val candidateId = candidate.url?.toID().orEmpty()
+            if (candidateId.isEmpty() || candidateId == currentId.toID()) continue
+            val exists = (candidateId.startsWith("/") && java.io.File(candidateId).exists()) ||
+                app.libre.helpers.LocalAudioMatcher.getLocalPath(candidateId) != null
+            if (exists) return candidateId
+        }
+        return null
     }
 
     /**
@@ -407,10 +494,57 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
 
 
+    private fun applyTrackVolumeAndCrossfade(localPath: String?, animateFadeIn: Boolean) {
+        crossfadeJob?.cancel()
+        val replayGainEnabled = runCatching {
+            app.libre.helpers.PreferenceHelper.getBoolean(
+                app.libre.constants.PreferenceKeys.REPLAYGAIN_ENABLED,
+                true
+            )
+        }.getOrDefault(true)
+        val crossfadeMs = runCatching {
+            app.libre.helpers.PreferenceHelper.getString(
+                app.libre.constants.PreferenceKeys.CROSSFADE_DURATION_MS,
+                "0"
+            ).toLongOrNull() ?: 0L
+        }.getOrDefault(0L)
+
+        crossfadeJob = scope.launch {
+            val vol = if (replayGainEnabled && localPath != null) {
+                val gainDb = app.libre.helpers.LocalAudioTagReader.readReplayGainDb(localPath)
+                app.libre.helpers.LocalAudioTagReader.computeVolumeMultiplier(gainDb)
+            } else {
+                1f
+            }
+            targetTrackVolume = vol
+            withContext(Dispatchers.Main) {
+                val player = exoPlayer ?: return@withContext
+                if (animateFadeIn && crossfadeMs > 0L) {
+                    val steps = 16
+                    val stepDelay = (crossfadeMs / steps).coerceAtLeast(25L)
+                    for (i in 1..steps) {
+                        val fraction = i.toFloat() / steps
+                        player.volume = (0.05f + 0.95f * fraction) * vol
+                        if (i < steps) kotlinx.coroutines.delay(stepDelay)
+                    }
+                } else {
+                    player.volume = vol
+                }
+            }
+        }
+    }
+
     override fun navigateVideo(videoId: String) {
         this.streams = null
+        this.audioStreamIndex = 0
+        this.playCountJob?.cancel()
+        this.crossfadeJob?.cancel()
 
         super.navigateVideo(videoId)
+    }
+
+    companion object {
+        private const val PLAY_COUNT_THRESHOLD_MS = 15_000L
     }
 
     /**
@@ -425,8 +559,10 @@ open class OnlinePlayerService : AbstractPlayerService() {
             android.util.Log.i("OnlinePlayerService", "Local audio match found: $localPath. Playing locally instead of streaming!")
             val localSource = createLocalMediaSource(videoId, localPath, streams)
             exoPlayer?.setMediaSource(localSource)
+            applyTrackVolumeAndCrossfade(localPath, animateFadeIn = false)
             return
         }
+        applyTrackVolumeAndCrossfade(null, animateFadeIn = false)
 
         when {
             // SABR
@@ -515,7 +651,8 @@ open class OnlinePlayerService : AbstractPlayerService() {
             }
             // Progressive audio fallback (e.g. JioSaavn progressive audio streams)
             streams.audioStreams.isNotEmpty() -> {
-                val audioStream = streams.audioStreams.first()
+                val safeIdx = audioStreamIndex.coerceIn(0, streams.audioStreams.lastIndex)
+                val audioStream = streams.audioStreams[safeIdx]
                 val audioUri = audioStream.url.orEmpty().toUri()
                 val mediaItem = createMediaItem(
                     audioUri,

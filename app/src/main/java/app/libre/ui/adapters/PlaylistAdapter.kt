@@ -95,11 +95,7 @@ class PlaylistAdapter(
 
                 val isOfflinePlaylist = playlistId == app.libre.api.PlaylistsHelper.OFFLINE_PLAYLIST_ID
                 val isOfflineSynced = !isOfflinePlaylist &&
-                    app.libre.helpers.LocalAudioMatcher.getLocalPathFast(
-                        videoId,
-                        streamItem.title.orEmpty(),
-                        streamItem.uploaderName.orEmpty()
-                    ) != null
+                    app.libre.helpers.LocalAudioMatcher.getLocalPath(videoId) != null
                 offlineDot.isVisible = isOfflineSynced
 
                 if (isLocalPlaylist) {

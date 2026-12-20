@@ -11,22 +11,20 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Single sleek row: 4 borderless chips (Home first) + quiet Rescan icon -->
+        <!-- Clean 2-tab switcher: Home | Library -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="12dp"
-            android:paddingEnd="8dp"
+            android:paddingHorizontal="16dp"
             android:paddingBottom="4dp">
 
             <com.google.android.material.chip.ChipGroup
                 android:id="@+id/offline_pivot_chips"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                app:chipSpacingHorizontal="4dp"
+                app:chipSpacingHorizontal="6dp"
                 app:selectionRequired="true"
                 app:singleLine="true"
                 app:singleSelection="true">
@@ -38,34 +36,15 @@
                     android:text="@string/offline_tab_home" />
 
                 <com.google.android.material.chip.Chip
-                    android:id="@+id/chip_offline_tracks"
+                    android:id="@+id/chip_offline_library"
                     style="@style/Chip.Minimal"
-                    android:text="@string/offline_tab_tracks" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chip_offline_albums"
-                    style="@style/Chip.Minimal"
-                    android:text="@string/offline_tab_albums" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chip_offline_artists"
-                    style="@style/Chip.Minimal"
-                    android:text="@string/offline_tab_artists" />
+                    android:text="@string/offline_tab_library" />
 
             </com.google.android.material.chip.ChipGroup>
 
-            <ImageButton
-                android:id="@+id/btn_offline_rescan"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="@drawable/rounded_ripple"
-                android:contentDescription="@string/rescan_offline_audio"
-                android:src="@drawable/ic_refresh"
-                app:tint="?attr/colorOnSurfaceVariant" />
-
         </LinearLayout>
 
-        <!-- Sub-header shown only when drilled into an Album / Artist / Folder -->
+        <!-- Sub-header shown when drilled into Library category or Album / Artist / Folder -->
         <TextView
             android:id="@+id/offline_group_header"
             android:layout_width="match_parent"
@@ -79,7 +58,7 @@
             android:textSize="14sp"
             android:textStyle="bold"
             android:visibility="gone"
-            tools:text="← Albums / Thaandavam"
+            tools:text="← Library / Albums"
             tools:visibility="visible" />
 
         <androidx.recyclerview.widget.RecyclerView
@@ -118,7 +97,7 @@
             android:layout_marginTop="12dp"
             android:gravity="center"
             android:text="@string/no_offline_tracks_found"
-            android:textColor="?android:attr/textColorSecondary"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="15sp" />
 
     </LinearLayout>
@@ -130,17 +109,39 @@
         android:layout_gravity="center"
         android:visibility="gone" />
 
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/btn_offline_shuffle"
+    <!-- Bottom-right FAB stack: Search (mini) above Shuffle -->
+    <LinearLayout
+        android:id="@+id/offline_fab_stack"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_marginEnd="16dp"
         android:layout_marginBottom="16dp"
-        android:contentDescription="@string/shuffle_all"
-        android:src="@drawable/ic_shuffle"
-        app:backgroundTint="?attr/colorPrimaryContainer"
-        app:elevation="4dp"
-        app:tint="?attr/colorOnPrimaryContainer" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btn_offline_search"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:contentDescription="@string/search_hint"
+            android:src="@drawable/ic_search"
+            app:backgroundTint="?attr/colorSecondaryContainer"
+            app:elevation="4dp"
+            app:fabSize="mini"
+            app:tint="?attr/colorOnSecondaryContainer" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/btn_offline_shuffle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/shuffle_all"
+            android:src="@drawable/ic_shuffle"
+            app:backgroundTint="?attr/colorPrimaryContainer"
+            app:elevation="4dp"
+            app:tint="?attr/colorOnPrimaryContainer" />
+
+    </LinearLayout>
 
 </FrameLayout>

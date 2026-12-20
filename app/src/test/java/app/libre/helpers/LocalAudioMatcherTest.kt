@@ -175,13 +175,29 @@ class LocalAudioMatcherTest {
     }
 
     @Test
-    fun testGetLocalPathFastReturnsDirectTitleAndIdMatches() {
+    fun testGetLocalPathFastMatchesStrictlyByIdAndIgnoresTitle() {
         LocalAudioMatcher.registerTitleMatch("yt123456789", "/storage/music/direct.m4a")
         LocalAudioMatcher.registerTitlePathForTesting("shiva thaandavam", "/storage/music/Shiva-Thaandavam.mp3")
 
         assertEquals("/storage/music/direct.m4a", LocalAudioMatcher.getLocalPathFast("yt123456789"))
-        assertEquals("/storage/music/Shiva-Thaandavam.mp3", LocalAudioMatcher.getLocalPathFast("unmapped_id", "Shiva Thaandavam"))
+        assertNull(LocalAudioMatcher.getLocalPathFast("unmapped_id", "Shiva Thaandavam"))
         assertNull(LocalAudioMatcher.getLocalPathFast("missing_id", "Unknown Song"))
+    }
+
+    @Test
+    fun testGetLocalPathMatchesJioSaavnPidWithOrWithoutUnderscoresFromSongUrl() {
+        val gunturPath = "/storage/music/Middle Class Melodies [2020] - The Guntur Song - [t2dPxiaf].m4a"
+        val sambasivaPath = "/storage/music/Middle Class Melodies [2020] - Sambasiva - [tUm_mbx5].m4a"
+        val podhigaiPath = "/storage/music/Thiruvilaiyadal [1965] - Podhigaimalai - [91aoHCa_].m4a"
+
+        LocalAudioMatcher.registerTitleMatch("jsa:t2dPxiaf", gunturPath)
+        LocalAudioMatcher.registerTitleMatch("jsa:tUm_mbx5", sambasivaPath)
+        LocalAudioMatcher.registerTitleMatch("jsa:91aoHCa_", podhigaiPath)
+
+        assertEquals(gunturPath, LocalAudioMatcher.getLocalPath("jsa_song_t2dPxiaf_BFoPYQxZVlU"))
+        assertEquals(sambasivaPath, LocalAudioMatcher.getLocalPath("jsa_song_tUm_mbx5_BD0GbhlSTwY"))
+        assertEquals(podhigaiPath, LocalAudioMatcher.getLocalPath("jsa_song_91aoHCa__SomeToken"))
+        assertEquals(gunturPath, LocalAudioMatcher.getLocalPathFast("jsa_song_t2dPxiaf_BFoPYQxZVlU"))
     }
 
     @Test

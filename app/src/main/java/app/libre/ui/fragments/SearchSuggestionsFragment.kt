@@ -84,11 +84,6 @@ class SearchSuggestionsFragment : Fragment(R.layout.fragment_search_suggestions)
             binding.btnClearSearch.isVisible = true
         }
 
-        binding.btnSearchBack.setOnClickListener {
-            hideKeyboard()
-            findNavController().popBackStack()
-        }
-
         binding.btnClearSearch.setOnClickListener {
             binding.searchInput.setText("")
             viewModel.setQuery(null)

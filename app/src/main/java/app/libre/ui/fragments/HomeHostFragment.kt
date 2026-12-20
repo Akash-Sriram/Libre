@@ -42,25 +42,39 @@ class HomeHostFragment : Fragment(R.layout.fragment_home_host) {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        activeTabIndex = savedInstanceState?.getInt(KEY_ACTIVE_TAB, 0) ?: 0
+        activeTabIndex = 0
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putInt(KEY_ACTIVE_TAB, activeTabIndex)
-    }
+    private var bottomBarLayoutListener: View.OnLayoutChangeListener? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         _binding = FragmentHomeHostBinding.bind(view)
         super.onViewCreated(view, savedInstanceState)
 
-        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) { insets ->
-            if (insets != null) {
-                binding.homeHeader.updatePadding(top = insets.top + 8f.dpToPx())
+        val applySystemInsets = { insets: androidx.core.graphics.Insets? ->
+            val b = _binding
+            if (b != null && insets != null) {
+                b.homeHeader.updatePadding(top = insets.top + 4f.dpToPx())
+                b.homeBottomBar.updatePadding(bottom = insets.bottom)
             }
         }
-        commonPlayerViewModel.systemBarInsets.value?.let { insets ->
-            binding.homeHeader.updatePadding(top = insets.top + 8f.dpToPx())
+        commonPlayerViewModel.systemBarInsets.observe(viewLifecycleOwner) { applySystemInsets(it) }
+        applySystemInsets(commonPlayerViewModel.systemBarInsets.value)
+
+        val listener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val h = v.height
+            if (h > 0 && commonPlayerViewModel.bottomNavOffsetPx.value != h) {
+                v.post {
+                    if (_binding != null && commonPlayerViewModel.bottomNavOffsetPx.value != h) {
+                        commonPlayerViewModel.bottomNavOffsetPx.value = h
+                    }
+                }
+            }
+        }
+        bottomBarLayoutListener = listener
+        binding.homeBottomBar.addOnLayoutChangeListener(listener)
+        if (binding.homeBottomBar.height > 0) {
+            commonPlayerViewModel.bottomNavOffsetPx.value = binding.homeBottomBar.height
         }
 
         binding.homePager.isFocusable = false
@@ -97,18 +111,6 @@ class HomeHostFragment : Fragment(R.layout.fragment_home_host) {
 
         binding.btnHomeSettings.setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
-        }
-
-        binding.btnHomeRecognize.setOnClickListener {
-            (activity as? MainActivity)?.triggerTrackRecognition()
-        }
-
-        binding.btnHomeSearch.setOnClickListener {
-            if (binding.localFilterRow.isVisible) {
-                closeLocalFilter()
-            } else {
-                openLocalFilter()
-            }
         }
 
         binding.btnClearLocalFilter.setOnClickListener {
@@ -169,6 +171,15 @@ class HomeHostFragment : Fragment(R.layout.fragment_home_host) {
         }
     }
 
+    fun toggleOfflineFilter() {
+        val b = _binding ?: return
+        if (b.localFilterRow.isVisible) {
+            closeLocalFilter()
+        } else {
+            openLocalFilter()
+        }
+    }
+
     private fun openLocalFilter() {
         val b = _binding ?: return
         updateLocalFilterHint()
@@ -204,8 +215,35 @@ class HomeHostFragment : Fragment(R.layout.fragment_home_host) {
     private fun updateTabAlphas(progress: Float) {
         val b = _binding ?: return
         val clamped = progress.coerceIn(0f, 1f)
-        b.tabOffline.alpha = 1f - clamped * 0.64f
-        b.tabCollect.alpha = 0.36f + clamped * 0.64f
+        applyTabPill(b.tabOffline, 1f - clamped)
+        applyTabPill(b.tabCollect, clamped)
+    }
+
+    private fun applyTabPill(tab: com.google.android.material.button.MaterialButton, activeFraction: Float) {
+        val activeBg = com.google.android.material.color.MaterialColors.getColor(
+            tab,
+            com.google.android.material.R.attr.colorSecondaryContainer
+        )
+        val activeFg = com.google.android.material.color.MaterialColors.getColor(
+            tab,
+            com.google.android.material.R.attr.colorOnSecondaryContainer
+        )
+        val inactiveFg = com.google.android.material.color.MaterialColors.getColor(
+            tab,
+            com.google.android.material.R.attr.colorOnSurfaceVariant
+        )
+        val bgAlpha = (activeFraction * android.graphics.Color.alpha(activeBg)).toInt().coerceIn(0, 255)
+        val pillColor = android.graphics.Color.argb(
+            bgAlpha,
+            android.graphics.Color.red(activeBg),
+            android.graphics.Color.green(activeBg),
+            android.graphics.Color.blue(activeBg)
+        )
+        val fgColor = com.google.android.material.color.MaterialColors.layer(inactiveFg, activeFg, activeFraction)
+        tab.backgroundTintList = android.content.res.ColorStateList.valueOf(pillColor)
+        tab.setTextColor(fgColor)
+        tab.iconTint = android.content.res.ColorStateList.valueOf(fgColor)
+        tab.alpha = 1f
     }
 
     private fun closeLocalFilter() {
@@ -217,12 +255,19 @@ class HomeHostFragment : Fragment(R.layout.fragment_home_host) {
         hideLocalFilterKeyboard()
     }
 
-    override fun onDestroyView() {
-        super.onDestroyView()
-        _binding = null
+    override fun onResume() {
+        super.onResume()
+        val height = _binding?.homeBottomBar?.height ?: 0
+        if (height > 0 && commonPlayerViewModel.bottomNavOffsetPx.value != height) {
+            commonPlayerViewModel.bottomNavOffsetPx.value = height
+        }
     }
 
-    companion object {
-        private const val KEY_ACTIVE_TAB = "active_tab"
+    override fun onDestroyView() {
+        bottomBarLayoutListener?.let { _binding?.homeBottomBar?.removeOnLayoutChangeListener(it) }
+        bottomBarLayoutListener = null
+        commonPlayerViewModel.bottomNavOffsetPx.value = 0
+        super.onDestroyView()
+        _binding = null
     }
 }

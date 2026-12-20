@@ -23,7 +23,7 @@ class LibraryAndPlayerSmokeTest {
             onView(withId(R.id.tab_offline)).check(matches(isDisplayed()))
             onView(withId(R.id.tab_collect)).check(matches(isDisplayed()))
             onView(withId(R.id.btn_offline_shuffle)).check(matches(isDisplayed()))
-            onView(withId(R.id.btn_offline_rescan)).check(matches(isDisplayed()))
+            onView(withId(R.id.btn_offline_search)).check(matches(isDisplayed()))
         }
     }
 

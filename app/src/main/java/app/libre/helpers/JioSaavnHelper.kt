@@ -8,11 +8,16 @@ import app.libre.databinding.CustomExoPlayerViewTemplateBinding
 import app.libre.extensions.toID
 
 object JioSaavnHelper {
-    
+
+    private val BARE_JIOSAAVN_PID_REGEX = Regex("^[A-Za-z0-9_-]{8}$")
+
     fun isJioSaavn(videoId: String?, isOffline: Boolean = false): Boolean {
         if (videoId == null || isOffline) return false
         val trimmed = videoId.trim()
-        return trimmed.startsWith("jsa_") || trimmed.startsWith("jsa:") || trimmed.contains("jiosaavn.com")
+        return trimmed.startsWith("jsa_") ||
+            trimmed.startsWith("jsa:") ||
+            trimmed.contains("jiosaavn.com") ||
+            (!trimmed.startsWith("/") && BARE_JIOSAAVN_PID_REGEX.matches(trimmed))
     }
 
     fun setupAudioOnlyThumbnail(playerBackgroundBinding: CustomExoPlayerViewTemplateBinding, streams: Streams) {
