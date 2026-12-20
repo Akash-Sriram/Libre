@@ -183,10 +183,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                     }
                     if (sourceTracks.isEmpty()) return@withContext null
                     val shuffled = PlayingQueue.smartShuffleList(sourceTracks)
-                    val prepared = shuffled.map { item ->
-                        val clean = item.url?.toID() ?: item.url
-                        item.copy(url = clean, source = item.source ?: "offline")
-                    }
+                    val prepared = prepareOfflineQueue(shuffled)
                     prepared.first() to prepared
                 } ?: return@launch
 
@@ -307,14 +304,17 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         _binding = null
     }
 
+    private fun prepareOfflineQueue(tracks: List<StreamItem>): List<StreamItem> =
+        tracks.map { item ->
+            val clean = item.url?.toID() ?: item.url
+            item.copy(url = clean, source = item.source ?: "offline")
+        }
+
     private fun playLocalQueue(startItem: StreamItem, list: List<StreamItem>) {
         viewLifecycleOwner.lifecycleScope.launch {
             val (cleanedStart, queueItems) = withContext(Dispatchers.Default) {
                 val cleanId = startItem.url.orEmpty().toID()
-                val items = list.map {
-                    val clean = it.url?.toID() ?: it.url
-                    it.copy(url = clean, source = it.source ?: "offline")
-                }
+                val items = prepareOfflineQueue(list)
                 val start = startItem.copy(url = cleanId, source = startItem.source ?: "offline")
                 start to items
             }
@@ -329,10 +329,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             val prepared = withContext(Dispatchers.Default) {
                 val mix = buildMix()
                 if (mix.isEmpty()) return@withContext null
-                val items = mix.map {
-                    val clean = it.url?.toID() ?: it.url
-                    it.copy(url = clean, source = it.source ?: "offline")
-                }
+                val items = prepareOfflineQueue(mix)
                 items.first() to items
             } ?: return@launch
             if (_binding == null) return@launch

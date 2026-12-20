@@ -137,18 +137,19 @@ object ImportHelper {
     ) {
         val playlists = PlaylistsHelper.getAllPlaylistsWithVideos(selectedPlaylistIds)
 
+        fun formatExportUrl(rawUrl: String): String {
+            val videoId = rawUrl.toID()
+            return if (JioSaavnHelper.isJioSaavn(videoId, false)) {
+                JioSaavnHelper.buildShareUrl(videoId)
+            } else {
+                "$YOUTUBE_FRONTEND_URL/watch?v=$videoId"
+            }
+        }
+
         when (importFormat) {
             ImportFormat.PIPED -> {
                 val playlistFile = PipedPlaylistFile(playlists = playlists.map {
-                    val videos = it.relatedStreams.map { item ->
-                        val videoId = item.url!!.toID()
-                        val isJioSaavn = app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId, false)
-                        if (isJioSaavn) {
-                            app.libre.helpers.JioSaavnHelper.buildShareUrl(videoId)
-                        } else {
-                            "$YOUTUBE_FRONTEND_URL/watch?v=$videoId"
-                        }
-                    }
+                    val videos = it.relatedStreams.map { item -> formatExportUrl(item.url!!) }
                     PipedImportPlaylist(it.name, "playlist", "private", videos)
                 })
 
@@ -163,15 +164,7 @@ object ImportHelper {
             ImportFormat.URLSORIDS -> {
                 val urlListExport = playlists
                     .flatMap { it.relatedStreams }
-                    .joinToString("\n") { 
-                        val videoId = it.url!!.toID()
-                        val isJioSaavn = app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId, false)
-                        if (isJioSaavn) {
-                            app.libre.helpers.JioSaavnHelper.buildShareUrl(videoId)
-                        } else {
-                            "$YOUTUBE_FRONTEND_URL/watch?v=$videoId"
-                        }
-                    }
+                    .joinToString("\n") { formatExportUrl(it.url!!) }
 
                 context.contentResolver.openOutputStream(uri)?.use {
                     it.write(urlListExport.toByteArray())
