@@ -370,11 +370,12 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
             )
         }
 
+        val isOfflineOrigin = streamItem.source == "offline" || videoId.startsWith("/")
         binding.actionChannel.setOnClickListener {
             val artistName = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
             val fm = parentFragmentManager
             dismiss()
-            if (hasLocalTrack) {
+            if (isOfflineOrigin) {
                 if (artistName.isNotBlank()) {
                     OfflineGroupBottomSheet.newInstance(
                         app.libre.helpers.OfflinePivot.ARTISTS,
@@ -391,8 +392,8 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         val isInAlbum = arguments?.getBoolean("is_in_album", false) ?: false
         val candidateAlbumId = streamItem.albumId
         val albumName = streamItem.albumName?.takeIf { it.isNotBlank() }
-            ?: if (hasLocalTrack || isLocalPlaylist || isFromPlayer) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(videoId, streamItem.title) else null
-        val hasAlbum = !isInAlbum && if (hasLocalTrack) {
+            ?: if (isOfflineOrigin || isLocalPlaylist || isFromPlayer) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(videoId, streamItem.title) else null
+        val hasAlbum = !isInAlbum && if (isOfflineOrigin) {
             !albumName.isNullOrBlank()
         } else {
             isYouTube || !candidateAlbumId.isNullOrBlank() || !albumName.isNullOrBlank()
@@ -404,7 +405,7 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
             binding.actionAlbum.setOnClickListener {
                 val fm = parentFragmentManager
                 dismiss()
-                if (hasLocalTrack) {
+                if (isOfflineOrigin) {
                     if (!albumName.isNullOrBlank()) {
                         OfflineGroupBottomSheet.newInstance(
                             app.libre.helpers.OfflinePivot.ALBUMS,

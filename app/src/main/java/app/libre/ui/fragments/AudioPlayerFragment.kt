@@ -706,10 +706,13 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         val activeId = currentVideoId.toID()
         val hasLocalCopy = activeId.startsWith("/") ||
             app.libre.helpers.LocalAudioMatcher.getLocalPath(activeId) != null
+        val isOfflineOrigin = isOffline ||
+            PlayingQueue.getCurrent()?.source == "offline" ||
+            activeId.startsWith("/")
 
         binding.uploader.text = cleanArtist
         binding.uploader.setOnClickListener {
-            if ((isOffline || hasLocalCopy) && cleanArtist.isNotBlank()) {
+            if (isOfflineOrigin && cleanArtist.isNotBlank()) {
                 app.libre.ui.sheets.OfflineGroupBottomSheet.newInstance(
                     app.libre.helpers.OfflinePivot.ARTISTS,
                     cleanArtist
@@ -746,7 +749,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                 ?: currentItem.albumName?.takeIf { it.isNotBlank() }
                 ?: if (isLocalPlaylist || hasLocalCopy) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(currentVideoId, streamTitle) else null
 
-            if (isOffline || hasLocalCopy) {
+            if (isOfflineOrigin) {
                 if (!resolvedAlbumName.isNullOrBlank()) {
                     app.libre.ui.sheets.OfflineGroupBottomSheet.newInstance(
                         app.libre.helpers.OfflinePivot.ALBUMS,
