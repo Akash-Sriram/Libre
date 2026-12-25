@@ -110,6 +110,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
     }
 
     private var isRecoveringFromError = false
+    private var consecutiveErrorCount = 0
     private var startPausedOnLaunch = false
     private var restorePositionMsOnLaunch = 0L
     private var isCurrentTrackOffline = false
@@ -173,6 +174,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             isActivelyPlayingAudio = isPlaying && isAudioOnlyPlayer
             if (isPlaying) {
+                consecutiveErrorCount = 0
                 schedulePlayCount(videoId)
             } else {
                 playCountJob?.cancel()
@@ -196,6 +198,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 Player.STATE_READY -> {
                     isTransitioning = false
                     isRecoveringFromError = false
+                    consecutiveErrorCount = 0
                     prefetchNextTrack()
                     persistPlaybackSnapshot()
                 }
@@ -269,12 +272,21 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
             val isLocalPlayback = videoId.startsWith("/") || app.libre.helpers.LocalAudioMatcher.getLocalPath(videoId) != null
             if (isLocalPlayback) {
+                consecutiveErrorCount += 1
                 val nextId = PlayingQueue.getNext()
-                if (nextId != null && nextId != videoId) {
-                    Log.w("OnlinePlayerService", "Local audio playback failed for $videoId; skipping to next track $nextId")
-                    playNextVideo(nextId)
+                if (consecutiveErrorCount <= 3 && nextId != null && nextId != videoId) {
+                    Log.w("OnlinePlayerService", "Local audio playback failed for $videoId (#$consecutiveErrorCount); skipping to next track $nextId")
+                    scope.launch {
+                        kotlinx.coroutines.delay(400L)
+                        withContext(Dispatchers.Main) {
+                            playNextVideo(nextId)
+                        }
+                    }
                     return
                 }
+                consecutiveErrorCount = 0
+                toastFromMainThread(errorMsg.ifBlank { getString(app.libre.R.string.unknown_error) })
+                return
             }
 
             super.onPlayerError(error)
@@ -497,7 +509,28 @@ open class OnlinePlayerService : AbstractPlayerService() {
             if (!canAutoPlay) return
         }
 
-        val nextVideo = nextId ?: PlayingQueue.getNext() ?: return
+        val nextVideo = nextId ?: PlayingQueue.getNext()
+        if (nextVideo == null) {
+            if (isCurrentTrackOffline && isAudioOnlyPlayer && PlayingQueue.repeatMode == Player.REPEAT_MODE_OFF) {
+                val seedItem = PlayingQueue.getCurrent() ?: return
+                scope.launch {
+                    val similarTail = withContext(Dispatchers.IO) {
+                        app.libre.helpers.LocalAudioMatcher.ensureLoaded(applicationContext)
+                        val allTracks = app.libre.helpers.LocalAudioMatcher.getAllOfflineStreamItems()
+                        val stats = app.libre.helpers.LocalPlayStatsHelper.loadPlayStatsMap()
+                        app.libre.helpers.OfflineLibraryHelper.buildInstantMix(seedItem, allTracks, stats).drop(1)
+                    }
+                    if (similarTail.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            PlayingQueue.add(*similarTail.toTypedArray())
+                            val autoNext = PlayingQueue.getNext()
+                            if (autoNext != null) navigateVideo(autoNext)
+                        }
+                    }
+                }
+            }
+            return
+        }
 
         // play new video on background
         navigateVideo(nextVideo)

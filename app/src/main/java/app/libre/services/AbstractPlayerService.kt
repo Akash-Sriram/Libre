@@ -233,8 +233,6 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
             })
         }
 
-        exoPlayer?.clearMediaItems()
-
         this.videoId = videoId
 
         baseServiceScope.launch(Dispatchers.IO) {
@@ -360,6 +358,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         val playerCommands = connectionResult.availablePlayerCommands.buildUpon()
             .add(Player.COMMAND_SEEK_TO_NEXT)
             .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .remove(Player.COMMAND_STOP)
             .build()
 
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -535,10 +534,12 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         override fun getAvailableCommands(): Player.Commands {
             return super.getAvailableCommands().buildUpon()
                 .addAll(COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_NEXT)
+                .remove(COMMAND_STOP)
                 .build()
         }
 
         override fun isCommandAvailable(command: Int): Boolean {
+            if (command == COMMAND_STOP) return false
             if (command == COMMAND_SEEK_TO_NEXT || command == COMMAND_SEEK_TO_PREVIOUS) return true
 
             return super.isCommandAvailable(command)

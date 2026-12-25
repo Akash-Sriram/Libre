@@ -470,11 +470,25 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                         }
 
                         if (sections.mostPlayed.isNotEmpty()) {
+                            val insights = OfflineLibraryHelper.buildListeningInsights(sections.allTracks, playStatsMap)
+                            val mins = (insights.totalListenMs / 60_000L).toInt()
+                            val timeLabel = if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                            val insightsSubtitle = if (insights.totalPlays > 0) {
+                                buildString {
+                                    append("${insights.totalPlays} plays · $timeLabel")
+                                    if (!insights.topArtist.isNullOrBlank()) {
+                                        append(" · Top: ${insights.topArtist}")
+                                    }
+                                }
+                            } else {
+                                null
+                            }
                             add(
                                 OfflineHomeRow.Header(
                                     id = "most_played",
                                     title = getString(R.string.offline_section_most_played),
-                                    trailingLabel = getString(R.string.play_all)
+                                    trailingLabel = getString(R.string.play_all),
+                                    subtitle = insightsSubtitle
                                 ) {
                                     playLocalQueue(sections.mostPlayed.first(), sections.mostPlayed)
                                 }

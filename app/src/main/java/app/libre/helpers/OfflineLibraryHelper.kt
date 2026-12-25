@@ -19,6 +19,12 @@ data class OfflineHomeSections(
     val recentlyAdded: List<StreamItem> = emptyList()
 )
 
+data class ListeningInsights(
+    val totalPlays: Int,
+    val totalListenMs: Long,
+    val topArtist: String?
+)
+
 /**
  * Shared grouping and filtering logic for browsing on-device audio across
  * [app.libre.ui.fragments.OfflineFragment] and [app.libre.ui.fragments.PlaylistFragment].
@@ -431,5 +437,31 @@ object OfflineLibraryHelper {
         val rawYear = item.uploadedDate?.takeIf { it.isNotBlank() }
             ?: LocalAudioMatcher.tagCache[vid]?.year.orEmpty()
         return YEAR_FOUR_DIGIT_REGEX.find(rawYear)?.value?.toIntOrNull()
+    }
+
+    /**
+     * Summarizes local listening intelligence (total plays, listen duration, and top artist).
+     */
+    fun buildListeningInsights(
+        tracks: List<StreamItem>,
+        playStats: Map<String, LocalPlayStats>
+    ): ListeningInsights {
+        var totalPlays = 0
+        var totalListenMs = 0L
+        val artistScores = linkedMapOf<String, Int>()
+        val trackById = tracks.associateBy { it.url.orEmpty().toID() }
+
+        for ((key, st) in playStats) {
+            totalPlays += st.playCount
+            totalListenMs += st.totalListenMs
+            if (st.playCount > 0) {
+                val track = trackById[key] ?: continue
+                val primaryArtist = LocalArtistFormatter.splitArtists(track.uploaderName).firstOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: continue
+                artistScores[primaryArtist] = (artistScores[primaryArtist] ?: 0) + st.playCount
+            }
+        }
+        val topArtist = artistScores.maxByOrNull { it.value }?.key
+        return ListeningInsights(totalPlays, totalListenMs, topArtist)
     }
 }
