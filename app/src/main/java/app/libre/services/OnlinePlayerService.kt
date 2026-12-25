@@ -217,7 +217,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 }
 
                 Player.STATE_IDLE -> {
-                    if (!isTransitioning) onDestroy()
+                    if (!isTransitioning) stopPlaybackAndForeground()
                 }
 
                 Player.STATE_BUFFERING -> {}
@@ -498,13 +498,18 @@ open class OnlinePlayerService : AbstractPlayerService() {
         app.libre.crash.DiagnosticLogHelper.log("SVC_CREATE", "OnlinePlayerService created")
     }
 
+    private var serviceDestroyedLogged = false
+
     override fun onDestroy() {
         isServiceRunning = false
         isActivelyPlayingAudio = false
         playCountJob?.cancel()
         serviceJob.cancel()
         persistPlaybackSnapshot()
-        app.libre.crash.DiagnosticLogHelper.log("SVC_DESTROY", "OnlinePlayerService destroyed")
+        if (!serviceDestroyedLogged) {
+            serviceDestroyedLogged = true
+            app.libre.crash.DiagnosticLogHelper.log("SVC_DESTROY", "OnlinePlayerService destroyed")
+        }
         super.onDestroy()
     }
 

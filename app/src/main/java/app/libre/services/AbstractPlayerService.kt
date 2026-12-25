@@ -121,7 +121,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
             }
 
             STOP_SERVICE_ACTION -> {
-                onDestroy()
+                stopPlaybackAndForeground()
             }
 
             RUN_PLAYER_COMMAND_ACTION -> {
@@ -263,7 +263,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
             }
 
             PlayerEvent.Stop -> {
-                onDestroy()
+                stopPlaybackAndForeground()
             }
 
             else -> Unit
@@ -314,8 +314,12 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
 
 
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
-        mediaLibrarySession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        if (mediaLibrarySession == null && !isDestroyed) {
+            createPlayerAndMediaSession()
+        }
+        return mediaLibrarySession
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -439,6 +443,19 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         return super.onMediaButtonEvent(session, controllerInfo, intent)
     }
 
+    protected fun stopPlaybackAndForeground() {
+        isTransitioning = false
+        handler.post {
+            runCatching {
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+            }
+        }
+        PlayingQueue.clear()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     private var isDestroyed = false
 
     override fun onDestroy() {
@@ -501,7 +518,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
             return
         }
         super.onTaskRemoved(rootIntent)
-        onDestroy()
+        stopPlaybackAndForeground()
     }
 
     /**
