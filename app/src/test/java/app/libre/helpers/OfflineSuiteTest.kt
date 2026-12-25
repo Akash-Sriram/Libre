@@ -154,4 +154,25 @@ class OfflineSuiteTest {
             service.onDestroy()
         }
     }
+
+    @Test
+    fun extractGenreFromBinary_readsId3Utf16M4aTailAndVorbis() {
+        val dir = app.cacheDir
+        val mp3File = java.io.File(dir, "test_id3.mp3")
+        mp3File.writeBytes(("ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0010TCON\u0000\u0000\u0000\u000e\u0000\u0000\u0001\u00ff\u00feT\u0000a\u0000m\u0000i\u0000l\u0000\u0000\u0000").toByteArray(Charsets.ISO_8859_1))
+        assertEquals("Tamil", LocalAudioMatcher.extractGenreFromBinary(mp3File.absolutePath))
+
+        val flacFile = java.io.File(dir, "test_vorbis.flac")
+        flacFile.writeBytes(("fLaC" + "x".repeat(40) + "GENRE=Devotional\u0000").toByteArray(Charsets.ISO_8859_1))
+        assertEquals("Devotional", LocalAudioMatcher.extractGenreFromBinary(flacFile.absolutePath))
+
+        val m4aFile = java.io.File(dir, "test_tail.m4a")
+        val filler = "A".repeat(300 * 1024)
+        m4aFile.writeBytes((filler + "\u00a9gen\u0000\u0000\u0000\u0010data\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000Melody\u0000").toByteArray(Charsets.ISO_8859_1))
+        assertEquals("Melody", LocalAudioMatcher.extractGenreFromBinary(m4aFile.absolutePath))
+
+        mp3File.delete()
+        flacFile.delete()
+        m4aFile.delete()
+    }
 }
