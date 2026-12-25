@@ -730,7 +730,6 @@
     <string name="diagnostic_logs_summary">Inspect playback pauses, disconnects, and system kills</string>
     <string name="go_to_artist">Go to artist</string>
     <string name="smart_playlists">Smart playlists</string>
-    <string name="offline_tab_stats">Stats</string>
     <string name="onboarding_title">Welcome to Libre</string>
     <string name="onboarding_subtitle">Your offline and online music player. Grant permissions below, then restore a backup or start fresh.</string>
     <string name="onboarding_permissions_header">Permissions</string>

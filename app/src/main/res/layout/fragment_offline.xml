@@ -40,11 +40,6 @@
                     style="@style/Chip.Minimal"
                     android:text="@string/offline_tab_library" />
 
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chip_offline_stats"
-                    style="@style/Chip.Minimal"
-                    android:text="@string/offline_tab_stats" />
-
             </com.google.android.material.chip.ChipGroup>
 
         </LinearLayout>
