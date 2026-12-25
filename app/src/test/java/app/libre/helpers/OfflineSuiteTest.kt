@@ -168,8 +168,9 @@ class OfflineSuiteTest {
 
         val m4aFile = java.io.File(dir, "test_tail.m4a")
         val filler = "A".repeat(300 * 1024)
-        m4aFile.writeBytes((filler + "\u00a9gen\u0000\u0000\u0000\u0010data\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000Melody\u0000").toByteArray(Charsets.ISO_8859_1))
-        assertEquals("Melody", LocalAudioMatcher.extractGenreFromBinary(m4aFile.absolutePath))
+        // dataSize = 16 + 11 ("Tamil Songs") = 27 = 0x1b; followed immediately by 0x20 trkn atom (size 32)
+        m4aFile.writeBytes((filler + "\u00a9gen\u0000\u0000\u0000\u001bdata\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000Tamil Songs\u0000\u0000\u0000 trkn\u0000\u0000\u0000\u0018data").toByteArray(Charsets.ISO_8859_1))
+        assertEquals("Tamil Songs", LocalAudioMatcher.extractGenreFromBinary(m4aFile.absolutePath))
 
         mp3File.delete()
         flacFile.delete()

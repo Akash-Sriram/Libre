@@ -1337,16 +1337,20 @@ object LocalAudioMatcher {
             }
 
             for (raw in chunks) {
-                // 1. M4A / MP4 atom ©gen
+                // 1. M4A / MP4 atom ©gen (use exact 'data' sub-atom size so it never bleeds into next atom like 'trkn')
                 val genIdx = raw.indexOf("\u00a9gen")
                 if (genIdx != -1) {
                     val dataIdx = raw.indexOf("data", genIdx)
-                    if (dataIdx != -1 && dataIdx - genIdx <= 24) {
+                    if (dataIdx != -1 && dataIdx - genIdx <= 24 && dataIdx >= 4) {
+                        val dataSize = ((raw[dataIdx - 4].code and 0xFF) shl 24) or
+                            ((raw[dataIdx - 3].code and 0xFF) shl 16) or
+                            ((raw[dataIdx - 2].code and 0xFF) shl 8) or
+                            (raw[dataIdx - 1].code and 0xFF)
                         val textStart = dataIdx + 12
-                        if (textStart < raw.length) {
-                            val textLen = minOf(64, raw.length - textStart)
-                            val genreRaw = raw.substring(textStart, textStart + textLen)
-                            val clean = cleanGenreBytes(genreRaw)
+                        val payloadLen = (dataSize - 16).coerceIn(0, 128)
+                        if (textStart < raw.length && payloadLen > 0) {
+                            val textLen = minOf(payloadLen, raw.length - textStart)
+                            val clean = cleanGenreBytes(raw.substring(textStart, textStart + textLen))
                             if (clean.isNotEmpty()) return clean
                         }
                     }
@@ -1357,9 +1361,16 @@ object LocalAudioMatcher {
                 if (tconIdx != -1) {
                     val textStart = tconIdx + 10 // TCON (4) + size (4) + flags (2)
                     if (textStart < raw.length) {
-                        val textLen = minOf(64, raw.length - textStart)
-                        val genreRaw = raw.substring(textStart, textStart + textLen)
-                        val clean = cleanGenreBytes(genreRaw)
+                        val frameSize = ((raw[tconIdx + 4].code and 0xFF) shl 24) or
+                            ((raw[tconIdx + 5].code and 0xFF) shl 16) or
+                            ((raw[tconIdx + 6].code and 0xFF) shl 8) or
+                            (raw[tconIdx + 7].code and 0xFF)
+                        val textLen = if (frameSize in 1..128) {
+                            minOf(frameSize, raw.length - textStart)
+                        } else {
+                            minOf(64, raw.length - textStart)
+                        }
+                        val clean = cleanGenreBytes(raw.substring(textStart, textStart + textLen))
                         if (clean.isNotEmpty()) return clean
                     }
                 }
