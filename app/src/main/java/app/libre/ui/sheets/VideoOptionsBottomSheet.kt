@@ -373,12 +373,14 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.actionChannel.setOnClickListener {
             val artistName = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
             dismiss()
-            if (hasLocalTrack && artistName.isNotBlank()) {
-                (activity as? app.libre.ui.activities.AbstractPlayerHostActivity)?.minimizePlayerContainerLayout()
-                app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
-                    app.libre.helpers.OfflinePivot.ARTISTS,
-                    artistName
-                )
+            if (hasLocalTrack) {
+                if (artistName.isNotBlank()) {
+                    minimizeAudioPlayer()
+                    app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                        app.libre.helpers.OfflinePivot.ARTISTS,
+                        artistName
+                    )
+                }
             } else {
                 NavigationHelper.navigateChannel(requireContext(), streamItem.uploaderUrl, streamItem.uploaderName)
             }
@@ -389,20 +391,26 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         val isInAlbum = arguments?.getBoolean("is_in_album", false) ?: false
         val candidateAlbumId = streamItem.albumId
         val albumName = streamItem.albumName?.takeIf { it.isNotBlank() }
-            ?: if (isLocalPlaylist || isFromPlayer) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(videoId, streamItem.title) else null
-        val hasAlbum = !isInAlbum && (isYouTube || !candidateAlbumId.isNullOrBlank() || !albumName.isNullOrBlank())
+            ?: if (hasLocalTrack || isLocalPlaylist || isFromPlayer) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(videoId, streamItem.title) else null
+        val hasAlbum = !isInAlbum && if (hasLocalTrack) {
+            !albumName.isNullOrBlank()
+        } else {
+            isYouTube || !candidateAlbumId.isNullOrBlank() || !albumName.isNullOrBlank()
+        }
         binding.actionAlbum.isVisible = hasAlbum
         if (hasAlbum) {
             binding.actionAlbum.addSpringTouchFeedback()
             binding.actionAlbumText.text = "Go to album"
             binding.actionAlbum.setOnClickListener {
                 dismiss()
-                if (hasLocalTrack && !albumName.isNullOrBlank()) {
-                    (activity as? app.libre.ui.activities.AbstractPlayerHostActivity)?.minimizePlayerContainerLayout()
-                    app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
-                        app.libre.helpers.OfflinePivot.ALBUMS,
-                        albumName
-                    )
+                if (hasLocalTrack) {
+                    if (!albumName.isNullOrBlank()) {
+                        minimizeAudioPlayer()
+                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                            app.libre.helpers.OfflinePivot.ALBUMS,
+                            albumName
+                        )
+                    }
                     return@setOnClickListener
                 }
                 val context = requireContext()
@@ -448,6 +456,18 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                     }
                 }
             }
+        }
+    }
+
+    private fun minimizeAudioPlayer() {
+        val host = activity as? app.libre.ui.activities.AbstractPlayerHostActivity ?: return
+        val audioFrag = host.supportFragmentManager.fragments
+            .filterIsInstance<app.libre.ui.fragments.AudioPlayerFragment>()
+            .firstOrNull()
+        if (audioFrag != null) {
+            audioFrag.minimizePlayerToMini()
+        } else {
+            host.minimizePlayerContainerLayout()
         }
     }
 

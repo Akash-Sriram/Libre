@@ -556,7 +556,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     /**
      * Expands the audio player and host container from the minimized mini-player state.
      */
-    private fun minimizePlayerToMini() {
+    fun minimizePlayerToMini() {
         val b = _binding ?: return
         b.playerMotionLayout.transitionToEnd()
         baseActivity.minimizePlayerContainerLayout()
@@ -735,12 +735,14 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                 ?: currentItem.albumName?.takeIf { it.isNotBlank() }
                 ?: if (isLocalPlaylist || hasLocalCopy) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(currentVideoId, streamTitle) else null
 
-            if ((isOffline || hasLocalCopy) && !resolvedAlbumName.isNullOrBlank()) {
-                minimizePlayerToMini()
-                app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
-                    app.libre.helpers.OfflinePivot.ALBUMS,
-                    resolvedAlbumName
-                )
+            if (isOffline || hasLocalCopy) {
+                if (!resolvedAlbumName.isNullOrBlank()) {
+                    minimizePlayerToMini()
+                    app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                        app.libre.helpers.OfflinePivot.ALBUMS,
+                        resolvedAlbumName
+                    )
+                }
                 return@setOnClickListener
             }
 
