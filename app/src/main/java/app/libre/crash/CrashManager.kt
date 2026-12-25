@@ -53,6 +53,7 @@ object CrashManager {
 
         try {
             saveReportSync(report)
+            DiagnosticLogHelper.logSync("CRASH", "fatal=${!isIgnored} thread=${thread.name} ${throwable.javaClass.simpleName}: ${throwable.message}")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save crash report", e)
         }

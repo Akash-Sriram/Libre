@@ -7,7 +7,7 @@ import app.libre.ui.adapters.OfflineGroupEntry
 import java.io.File
 import java.util.Locale
 
-enum class OfflinePivot { HOME, TRACKS, ALBUMS, ARTISTS, FOLDERS, GENRES, YEARS, FAVORITES, RECENT, LOCAL_ONLY }
+enum class OfflinePivot { HOME, TRACKS, ALBUMS, ARTISTS, FOLDERS, GENRES, YEARS, FAVORITES, SMART_PLAYLISTS, RECENT, LOCAL_ONLY }
 
 enum class OfflineSortOrder { TITLE_AZ, DATE_ADDED_DESC, ARTIST_AZ, ALBUM_AZ, YEAR_DESC, DURATION_DESC }
 
@@ -24,6 +24,21 @@ data class ListeningInsights(
     val totalListenMs: Long,
     val topArtist: String?
 )
+
+data class OfflineNavigationTarget(
+    val pivot: OfflinePivot,
+    val groupTitle: String
+)
+
+object OfflineNavigationBridge {
+    val pendingTarget = kotlinx.coroutines.flow.MutableStateFlow<OfflineNavigationTarget?>(null)
+
+    fun requestOpenGroup(pivot: OfflinePivot, groupTitle: String) {
+        val clean = groupTitle.trim()
+        if (clean.isEmpty()) return
+        pendingTarget.value = OfflineNavigationTarget(pivot, clean)
+    }
+}
 
 /**
  * Shared grouping and filtering logic for browsing on-device audio across
@@ -115,7 +130,7 @@ object OfflineLibraryHelper {
                     val year = YEAR_FOUR_DIGIT_REGEX.find(rawYear)?.value ?: "Unknown Year"
                     addTrackToGroup(year, year, item, trackKey)
                 }
-                OfflinePivot.HOME, OfflinePivot.TRACKS, OfflinePivot.RECENT, OfflinePivot.LOCAL_ONLY, OfflinePivot.FAVORITES -> Unit
+                OfflinePivot.HOME, OfflinePivot.TRACKS, OfflinePivot.RECENT, OfflinePivot.LOCAL_ONLY, OfflinePivot.FAVORITES, OfflinePivot.SMART_PLAYLISTS -> Unit
             }
         }
 

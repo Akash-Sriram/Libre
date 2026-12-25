@@ -164,11 +164,13 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         PlayerHelper.autoPlayEnabled = true
 
         binding.prev.setOnClickListener {
-            playerController?.navigateVideo(PlayingQueue.getPrev() ?: return@setOnClickListener)
+            val prevId = PlayingQueue.getPrev() ?: return@setOnClickListener
+            ensureActiveControllerOrRestart(prevId) { it.navigateVideo(prevId) }
         }
 
         binding.next.setOnClickListener {
-            playerController?.navigateVideo(PlayingQueue.getNext() ?: return@setOnClickListener)
+            val nextId = PlayingQueue.getNext() ?: return@setOnClickListener
+            ensureActiveControllerOrRestart(nextId) { it.navigateVideo(nextId) }
         }
 
         binding.rewindBTN.setOnClickListener {
@@ -317,11 +319,11 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         }
 
         binding.playPause.setOnClickListener {
-            playerController?.togglePlayPauseState()
+            ensureActiveControllerOrRestart { it.togglePlayPauseState() }
         }
 
         binding.miniPlayerPause.setOnClickListener {
-            playerController?.togglePlayPauseState()
+            ensureActiveControllerOrRestart { it.togglePlayPauseState() }
         }
 
         binding.lyricsContainer.setOnClickListener {
@@ -480,13 +482,54 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         }
     }
 
+    private fun ensureActiveControllerOrRestart(
+        targetVideoId: String? = null,
+        onReady: (MediaController) -> Unit
+    ) {
+        val ctrl = playerController
+        if (ctrl != null && ctrl.isConnected && (ctrl.mediaItemCount > 0 || ctrl.playbackState != Player.STATE_IDLE)) {
+            onReady(ctrl)
+            return
+        }
+        val vid = targetVideoId
+            ?: PlayingQueue.getCurrent()?.url?.toID()
+            ?: pendingVideoId
+            ?: return
+        app.libre.crash.DiagnosticLogHelper.log(
+            "PLAYER_RECOVER",
+            "Reconnecting stale/idle controller (connected=${ctrl?.isConnected}, items=${ctrl?.mediaItemCount}, state=${ctrl?.playbackState}) for $vid"
+        )
+        runCatching { ctrl?.release() }
+        playerController = null
+        val startArgs = Bundle().apply {
+            putParcelable(
+                IntentData.playerData,
+                PlayerData(
+                    videoId = vid,
+                    isOffline = isOffline,
+                    keepQueue = true
+                )
+            )
+            putBoolean(IntentData.audioOnly, true)
+        }
+        BackgroundHelper.startMediaService(
+            requireContext(),
+            OnlinePlayerService::class.java,
+            startArgs
+        ) { newCtrl ->
+            if (_binding == null) {
+                newCtrl.release()
+                return@startMediaService
+            }
+            playerController = newCtrl
+            handleServiceConnection()
+        }
+    }
+
     fun playNextVideo(videoId: String) {
-        val controller = playerController
-        if (controller != null && controller.isConnected) {
+        ensureActiveControllerOrRestart(videoId) { controller ->
             pendingVideoId = null
             controller.navigateVideo(videoId)
-        } else {
-            pendingVideoId = videoId
         }
     }
 
@@ -510,6 +553,14 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     /**
      * Expands the audio player and host container from the minimized mini-player state.
      */
+    private fun minimizePlayerToMini() {
+        val b = _binding ?: return
+        b.playerMotionLayout.transitionToEnd()
+        baseActivity.minimizePlayerContainerLayout()
+        commonPlayerViewModel.updateExpansionState(app.libre.ui.models.PlayerExpansionState.Collapsed(1.0f))
+        updateBackCallbackPriority()
+    }
+
     fun expandFromMini() {
         val b = _binding ?: return
         b.audioPlayerContainer.isClickable = true
@@ -637,18 +688,26 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.miniPlayerArtist.text = cleanArtist
         binding.miniPlayerArtist.visibility = if (cleanArtist.isNotBlank()) View.VISIBLE else View.GONE
 
+        val activeId = currentVideoId.toID()
+        val hasLocalCopy = activeId.startsWith("/") ||
+            app.libre.helpers.LocalAudioMatcher.getLocalPath(activeId) != null
+
         binding.uploader.text = cleanArtist
         binding.uploader.setOnClickListener {
-            val uploaderId = metadata.composer?.toString()
-            NavigationHelper.navigateChannel(requireContext(), uploaderId, cleanArtist)
+            if ((isOffline || hasLocalCopy) && cleanArtist.isNotBlank()) {
+                minimizePlayerToMini()
+                app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                    app.libre.helpers.OfflinePivot.ARTISTS,
+                    cleanArtist
+                )
+            } else {
+                val uploaderId = metadata.composer?.toString()
+                NavigationHelper.navigateChannel(requireContext(), uploaderId, cleanArtist)
+            }
         }
 
         binding.albumAndYear.text = albumYearText
         binding.albumAndYear.isVisible = albumYearText.isNotBlank()
-
-        val activeId = currentVideoId.toID()
-        val hasLocalCopy = activeId.startsWith("/") ||
-            app.libre.helpers.LocalAudioMatcher.getLocalPath(activeId) != null
         val sourceLabel = when {
             hasLocalCopy -> getString(R.string.source_offline_label)
             JioSaavnHelper.isJioSaavn(activeId, false) -> getString(R.string.source_jiosaavn_label)
@@ -669,8 +728,19 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.albumAndYear.setOnClickListener {
             val currentItem = PlayingQueue.getCurrent() ?: return@setOnClickListener
             val candidateAlbumId = currentItem.albumId
-            val albumName = currentItem.albumName?.takeIf { it.isNotBlank() }
-                ?: if (isLocalPlaylist) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(currentVideoId, streamTitle) else null
+            val resolvedAlbumName = albumName.takeIf { it.isNotBlank() }
+                ?: currentItem.albumName?.takeIf { it.isNotBlank() }
+                ?: if (isLocalPlaylist || hasLocalCopy) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(currentVideoId, streamTitle) else null
+
+            if ((isOffline || hasLocalCopy) && !resolvedAlbumName.isNullOrBlank()) {
+                minimizePlayerToMini()
+                app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                    app.libre.helpers.OfflinePivot.ALBUMS,
+                    resolvedAlbumName
+                )
+                return@setOnClickListener
+            }
+
             val isJsa = JioSaavnHelper.isJioSaavn(currentVideoId, isOffline)
 
             if (!candidateAlbumId.isNullOrBlank() && (candidateAlbumId.startsWith("MPRE") || candidateAlbumId.startsWith("OLAK") || candidateAlbumId.startsWith("VL") || candidateAlbumId.startsWith("PL") || candidateAlbumId.startsWith("jsa_album_"))) {
@@ -686,7 +756,7 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
                     if (resolvedId.isNullOrBlank()) {
                         val rawArtist = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(currentItem.uploaderName)
                         val artist = app.libre.helpers.LocalAudioMatcher.normalizeArtistString(rawArtist) ?: rawArtist
-                        var targetAlbum = albumName
+                        var targetAlbum: String? = albumName
                         if (targetAlbum.isNullOrBlank()) {
                             val master = app.libre.api.YtMusicApi.resolveStudioMaster(currentItem.title.orEmpty(), artist)
                             targetAlbum = master?.albumName?.takeIf { it.isNotBlank() }

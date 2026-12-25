@@ -235,6 +235,35 @@ class MainSettings : BasePreferenceFragment() {
             }
             true
         }
+
+        findPreference<Preference>("diagnostic_logs")?.setOnPreferenceClickListener {
+            val reportText = app.libre.crash.DiagnosticLogHelper.readReport(requireContext())
+            val dialogView = layoutInflater.inflate(R.layout.dialog_crash_logs, null)
+            val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.diagnostic_logs)
+                .setView(dialogView)
+                .setPositiveButton(R.string.close, null)
+                .create()
+            dialog.show()
+            dialogView.findViewById<android.widget.TextView>(R.id.crash_text).text = reportText
+            dialogView.findViewById<android.widget.Button>(R.id.btn_copy).setOnClickListener {
+                app.libre.helpers.ClipboardHelper.save(requireContext(), text = reportText, notify = true)
+            }
+            dialogView.findViewById<android.widget.Button>(R.id.btn_share).setOnClickListener {
+                val sendIntent = Intent().apply {
+                    action = Intent.ACTION_SEND
+                    putExtra(Intent.EXTRA_TEXT, reportText)
+                    type = "text/plain"
+                }
+                startActivity(Intent.createChooser(sendIntent, getString(R.string.share)))
+            }
+            dialogView.findViewById<android.widget.Button>(R.id.btn_clear).setOnClickListener {
+                app.libre.crash.DiagnosticLogHelper.clear(requireContext())
+                android.widget.Toast.makeText(requireContext(), "Diagnostic log cleared", android.widget.Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            true
+        }
     }
 
     override fun onResume() {

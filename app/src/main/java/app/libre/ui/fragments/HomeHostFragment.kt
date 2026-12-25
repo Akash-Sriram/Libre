@@ -16,7 +16,11 @@ import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentPagerAdapter
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.viewpager.widget.ViewPager
+import kotlinx.coroutines.launch
 import app.libre.R
 import app.libre.databinding.FragmentHomeHostBinding
 import app.libre.extensions.dpToPx
@@ -111,6 +115,16 @@ class HomeHostFragment : Fragment(R.layout.fragment_home_host) {
 
         binding.btnHomeSettings.setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.libre.helpers.OfflineNavigationBridge.pendingTarget.collect { target ->
+                    if (target != null && activeTabIndex != 0) {
+                        selectTab(0, animate = false)
+                    }
+                }
+            }
         }
 
         binding.btnClearLocalFilter.setOnClickListener {

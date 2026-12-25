@@ -70,12 +70,23 @@ object BackgroundHelper {
         arguments: Bundle = Bundle.EMPTY,
         onController: (MediaController) -> Unit = {}
     ) {
-        val context = context.applicationContext
+        startMediaServiceInternal(context, serviceClass, arguments, 0, onController)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun startMediaServiceInternal(
+        context: Context,
+        serviceClass: Class<*>,
+        arguments: Bundle,
+        retryCount: Int,
+        onController: (MediaController) -> Unit
+    ) {
+        val appCtx = context.applicationContext
         val sessionToken =
-            SessionToken(context, ComponentName(context, serviceClass))
+            SessionToken(appCtx, ComponentName(appCtx, serviceClass))
 
         val controllerFuture =
-            MediaController.Builder(context, sessionToken).buildAsync()
+            MediaController.Builder(appCtx, sessionToken).buildAsync()
         Futures.addCallback(controllerFuture, object : FutureCallback<MediaController> {
             override fun onSuccess(result: MediaController?) {
                 val controller = controllerFuture.get()
@@ -93,8 +104,11 @@ object BackgroundHelper {
             // see also: https://github.com/androidx/media/issues/1096
             override fun onFailure(t: Throwable) {
                 Log.e(TAG(), t.toString())
-                handler.postDelayed(200) {
-                    startMediaService(context, serviceClass, arguments, onController)
+                app.libre.crash.DiagnosticLogHelper.log("SVC_BIND_FAIL", "retry=$retryCount ${t.javaClass.simpleName}: ${t.message}")
+                if (retryCount < 5) {
+                    handler.postDelayed(200) {
+                        startMediaServiceInternal(appCtx, serviceClass, arguments, retryCount + 1, onController)
+                    }
                 }
             }
         }, MoreExecutors.directExecutor())

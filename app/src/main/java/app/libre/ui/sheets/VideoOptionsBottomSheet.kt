@@ -171,6 +171,67 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                 }
             }
 
+            binding.actionSleepTimer.isVisible = true
+            binding.actionSleepTimer.addSpringTouchFeedback()
+            val activeMin = app.libre.helpers.SleepTimerHelper.remainingMinutes.value
+            binding.labelSleepTimer.text = if (activeMin != null) {
+                "${getString(R.string.sleep_timer)} ($activeMin min left)"
+            } else {
+                getString(R.string.sleep_timer)
+            }
+            binding.actionSleepTimer.setOnClickListener {
+                val ctx = context ?: return@setOnClickListener
+                val labels = arrayOf("Off", "15 minutes", "30 minutes", "45 minutes", "60 minutes")
+                val mins = intArrayOf(0, 15, 30, 45, 60)
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                    .setTitle(R.string.sleep_timer)
+                    .setItems(labels) { _, which ->
+                        val chosen = mins[which]
+                        if (chosen == 0) {
+                            app.libre.helpers.SleepTimerHelper.cancel()
+                        } else {
+                            app.libre.helpers.SleepTimerHelper.startTimer(ctx, chosen) {
+                                app.libre.helpers.BackgroundHelper.stopBackgroundPlay(ctx)
+                            }
+                        }
+                        dismiss()
+                    }
+                    .show()
+            }
+
+            if (isFromPlayer) {
+                binding.actionPlaybackSpeed.isVisible = true
+                binding.actionPlaybackSpeed.addSpringTouchFeedback()
+                binding.actionPlaybackSpeed.setOnClickListener {
+                    val ctx = context ?: return@setOnClickListener
+                    val labels = arrayOf("0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
+                    val speeds = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                        .setTitle(R.string.playback_speed)
+                        .setItems(labels) { _, which ->
+                            val speed = speeds[which]
+                            val token = androidx.media3.session.SessionToken(
+                                ctx.applicationContext,
+                                android.content.ComponentName(ctx.applicationContext, app.libre.services.OnlinePlayerService::class.java)
+                            )
+                            val future = androidx.media3.session.MediaController.Builder(ctx.applicationContext, token).buildAsync()
+                            com.google.common.util.concurrent.Futures.addCallback(
+                                future,
+                                object : com.google.common.util.concurrent.FutureCallback<androidx.media3.session.MediaController> {
+                                    override fun onSuccess(result: androidx.media3.session.MediaController?) {
+                                        result?.setPlaybackSpeed(speed)
+                                        result?.release()
+                                    }
+                                    override fun onFailure(t: Throwable) = Unit
+                                },
+                                androidx.core.content.ContextCompat.getMainExecutor(ctx)
+                            )
+                            dismiss()
+                        }
+                        .show()
+                }
+            }
+
             binding.actionAudioInfo.isVisible = true
             binding.actionAudioInfo.addSpringTouchFeedback()
             binding.actionAudioInfo.setOnClickListener {
@@ -310,8 +371,17 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         }
 
         binding.actionChannel.setOnClickListener {
+            val artistName = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
             dismiss()
-            NavigationHelper.navigateChannel(requireContext(), streamItem.uploaderUrl, streamItem.uploaderName)
+            if (hasLocalTrack && artistName.isNotBlank()) {
+                (activity as? app.libre.ui.activities.AbstractPlayerHostActivity)?.minimizePlayerContainerLayout()
+                app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                    app.libre.helpers.OfflinePivot.ARTISTS,
+                    artistName
+                )
+            } else {
+                NavigationHelper.navigateChannel(requireContext(), streamItem.uploaderUrl, streamItem.uploaderName)
+            }
         }
 
         // 8. Go to album
@@ -327,6 +397,14 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
             binding.actionAlbumText.text = "Go to album"
             binding.actionAlbum.setOnClickListener {
                 dismiss()
+                if (hasLocalTrack && !albumName.isNullOrBlank()) {
+                    (activity as? app.libre.ui.activities.AbstractPlayerHostActivity)?.minimizePlayerContainerLayout()
+                    app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                        app.libre.helpers.OfflinePivot.ALBUMS,
+                        albumName
+                    )
+                    return@setOnClickListener
+                }
                 val context = requireContext()
                 if (!candidateAlbumId.isNullOrBlank() && (candidateAlbumId.startsWith("MPRE") || candidateAlbumId.startsWith("OLAK") || candidateAlbumId.startsWith("VL") || candidateAlbumId.startsWith("PL") || candidateAlbumId.startsWith("jsa_album_"))) {
                     NavigationHelper.navigatePlaylist(context, candidateAlbumId, app.libre.enums.PlaylistType.PUBLIC)

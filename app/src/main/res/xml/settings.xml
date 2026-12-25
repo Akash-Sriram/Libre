@@ -70,6 +70,13 @@
             app:entryValues="@array/crossfadeOptionValues"
             app:key="crossfade_duration_ms"
             app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:icon="@drawable/ic_playlist"
+            android:summary="@string/auto_continue_summary"
+            android:title="@string/auto_continue_title"
+            app:key="auto_continue_offline" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/settings_category_system">
@@ -84,6 +91,12 @@
             app:key="crash_logs"
             app:title="@string/crash_logs"
             app:summary="@string/crash_logs_summary" />
+
+        <Preference
+            android:icon="@drawable/ic_info"
+            app:key="diagnostic_logs"
+            app:title="@string/diagnostic_logs"
+            app:summary="@string/diagnostic_logs_summary" />
 
         <Preference
             android:icon="@drawable/ic_update"

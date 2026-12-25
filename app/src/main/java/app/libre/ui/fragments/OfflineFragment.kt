@@ -132,8 +132,12 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             playLocalQueue(clicked, currentTracks)
         }
         groupAdapter = OfflineGroupAdapter { entry ->
-            selectedGroup = entry
-            renderCurrentView()
+            if (entry.key == SMART_CREATE_KEY) {
+                showCreateSmartPlaylistDialog()
+            } else {
+                selectedGroup = entry
+                renderCurrentView()
+            }
         }
 
         binding.offlineRecView.setHasFixedSize(false)
@@ -148,7 +152,8 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                 app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.FOLDERS, R.string.offline_tab_folders, R.drawable.ic_download_folder),
                 app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.GENRES, R.string.offline_browse_genres, R.drawable.ic_playlist),
                 app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.YEARS, R.string.offline_browse_years, R.drawable.ic_history),
-                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.FAVORITES, R.string.offline_section_favorites, R.drawable.ic_hearted)
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.FAVORITES, R.string.offline_section_favorites, R.drawable.ic_hearted),
+                app.libre.ui.adapters.OfflineLibraryTile(OfflinePivot.SMART_PLAYLISTS, R.string.smart_playlists, R.drawable.ic_playlist)
             )
         ) { tile ->
             offlinePivot = tile.pivot
@@ -291,10 +296,33 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                             lastRenderedState = state
                             renderCurrentView()
                         }
+                        consumePendingNavigationIfReady()
                     }
                 }
             }
         }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.libre.helpers.OfflineNavigationBridge.pendingTarget.collect {
+                    consumePendingNavigationIfReady()
+                }
+            }
+        }
+    }
+
+    private fun consumePendingNavigationIfReady() {
+        val target = app.libre.helpers.OfflineNavigationBridge.pendingTarget.value ?: return
+        if (allTracks.isEmpty()) return
+        app.libre.helpers.OfflineNavigationBridge.pendingTarget.value = null
+        inLibraryMode = true
+        offlinePivot = target.pivot
+        val groups = OfflineLibraryHelper.buildGroups(allTracks, target.pivot, null)
+        val matched = groups.firstOrNull { it.title.equals(target.groupTitle, ignoreCase = true) }
+            ?: groups.firstOrNull { it.title.contains(target.groupTitle, ignoreCase = true) || target.groupTitle.contains(it.title, ignoreCase = true) }
+        selectedGroup = matched
+        _binding?.offlinePivotChips?.check(R.id.chip_offline_library)
+        renderCurrentView()
     }
 
     override fun onResume() {
@@ -363,6 +391,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         OfflinePivot.GENRES -> getString(R.string.offline_browse_genres)
         OfflinePivot.YEARS -> getString(R.string.offline_browse_years)
         OfflinePivot.FAVORITES -> getString(R.string.offline_section_favorites)
+        OfflinePivot.SMART_PLAYLISTS -> getString(R.string.smart_playlists)
         else -> getString(R.string.offline_tab_tracks)
     }
 
@@ -528,7 +557,8 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             offlinePivot == OfflinePivot.ARTISTS ||
             offlinePivot == OfflinePivot.FOLDERS ||
             offlinePivot == OfflinePivot.GENRES ||
-            offlinePivot == OfflinePivot.YEARS
+            offlinePivot == OfflinePivot.YEARS ||
+            offlinePivot == OfflinePivot.SMART_PLAYLISTS
 
         if (isGroupPivot && activeGroup == null) {
             if (inLibraryMode) {
@@ -544,7 +574,32 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             updateRecyclerLayoutManager()
             renderJob = viewLifecycleOwner.lifecycleScope.launch {
                 val groups = withContext(Dispatchers.Default) {
-                    OfflineLibraryHelper.buildGroups(allTracks, offlinePivot, query, trackSearchHaystacks)
+                    if (offlinePivot == OfflinePivot.SMART_PLAYLISTS) {
+                        val rules = app.libre.helpers.SmartPlaylistHelper.loadRules()
+                        val createEntry = OfflineGroupEntry(
+                            key = SMART_CREATE_KEY,
+                            title = "+ New smart playlist",
+                            subtitle = "Create a rule-based dynamic playlist",
+                            thumbnailUrl = "",
+                            tracks = emptyList()
+                        )
+                        val ruleEntries = rules.map { rule ->
+                            val evaluated = app.libre.helpers.SmartPlaylistHelper.evaluate(
+                                rule, allTracks, playStatsMap, modifiedTimestamps
+                            )
+                            val countLabel = if (evaluated.size == 1) "1 song" else "${evaluated.size} songs"
+                            OfflineGroupEntry(
+                                key = rule.id,
+                                title = rule.name,
+                                subtitle = countLabel,
+                                thumbnailUrl = evaluated.firstOrNull()?.thumbnail.orEmpty(),
+                                tracks = evaluated
+                            )
+                        }
+                        listOf(createEntry) + ruleEntries
+                    } else {
+                        OfflineLibraryHelper.buildGroups(allTracks, offlinePivot, query, trackSearchHaystacks)
+                    }
                 }
                 val currentBinding = _binding ?: return@launch
                 val queryChanged = query != lastRenderedQuery
@@ -607,7 +662,78 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         }
     }
 
+    private fun showCreateSmartPlaylistDialog() {
+        val ctx = context ?: return
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val container = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val nameInput = android.widget.EditText(ctx).apply { hint = "Playlist name (e.g. 2000s Tamil)" }
+        val artistInput = android.widget.EditText(ctx).apply { hint = "Artist contains (optional)" }
+        val genreInput = android.widget.EditText(ctx).apply { hint = "Genre contains (optional)" }
+        val yearFromInput = android.widget.EditText(ctx).apply {
+            hint = "Year from (e.g. 2000)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val yearToInput = android.widget.EditText(ctx).apply {
+            hint = "Year to (e.g. 2015)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val minPlaysInput = android.widget.EditText(ctx).apply {
+            hint = "Min play count (default 0)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val limitInput = android.widget.EditText(ctx).apply {
+            hint = "Max tracks (default 50, 0 = all)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val favCheck = android.widget.CheckBox(ctx).apply { text = "Favorites only" }
+        val sortSpinner = android.widget.Spinner(ctx).apply {
+            adapter = android.widget.ArrayAdapter(
+                ctx,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Smart shuffle", "Most played", "Recently played", "Recently added", "Title (A–Z)")
+            )
+        }
+        listOf(nameInput, artistInput, genreInput, yearFromInput, yearToInput, minPlaysInput, limitInput, favCheck, sortSpinner)
+            .forEach { container.addView(it) }
+
+        val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle("New Smart Playlist")
+            .setView(scroll)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.okay) { _, _ ->
+                val name = nameInput.text?.toString()?.trim().orEmpty().ifBlank { "Smart Mix" }
+                val sortBy = when (sortSpinner.selectedItemPosition) {
+                    1 -> app.libre.helpers.SmartPlaylistRule.SORT_MOST_PLAYED
+                    2 -> app.libre.helpers.SmartPlaylistRule.SORT_RECENTLY_PLAYED
+                    3 -> app.libre.helpers.SmartPlaylistRule.SORT_RECENTLY_ADDED
+                    4 -> app.libre.helpers.SmartPlaylistRule.SORT_TITLE_AZ
+                    else -> app.libre.helpers.SmartPlaylistRule.SORT_SMART_SHUFFLE
+                }
+                val rule = app.libre.helpers.SmartPlaylistRule(
+                    id = "smart_${System.currentTimeMillis()}",
+                    name = name,
+                    artistContains = artistInput.text?.toString()?.trim().orEmpty(),
+                    genreContains = genreInput.text?.toString()?.trim().orEmpty(),
+                    yearFrom = yearFromInput.text?.toString()?.toIntOrNull(),
+                    yearTo = yearToInput.text?.toString()?.toIntOrNull(),
+                    favoritesOnly = favCheck.isChecked,
+                    minPlayCount = minPlaysInput.text?.toString()?.toIntOrNull() ?: 0,
+                    sortBy = sortBy,
+                    limit = limitInput.text?.toString()?.toIntOrNull() ?: 50
+                )
+                val updated = app.libre.helpers.SmartPlaylistHelper.loadRules() + rule
+                app.libre.helpers.SmartPlaylistHelper.saveRules(updated)
+                renderCurrentView()
+            }
+            .show()
+    }
+
     companion object {
         private const val KEY_OFFLINE_PIVOT = "offline_pivot"
+        private const val SMART_CREATE_KEY = "__smart_create__"
     }
 }
