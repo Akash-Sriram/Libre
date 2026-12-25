@@ -545,6 +545,9 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
     fun playNextVideoIfReady(videoId: String): Boolean {
         val controller = playerController ?: return false
         if (!controller.isConnected) return false
+        if (controller.mediaItemCount == 0 && controller.playbackState == Player.STATE_IDLE) {
+            return false
+        }
         pendingVideoId = null
         controller.navigateVideo(videoId)
         return true

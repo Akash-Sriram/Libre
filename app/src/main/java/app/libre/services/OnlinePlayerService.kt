@@ -345,7 +345,6 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
         if (!playerData.keepQueue) PlayingQueue.clear()
 
-        exoPlayer?.addListener(playerListener)
         trackSelector?.updateParameters {
             setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, isAudioOnlyPlayer)
         }
@@ -495,6 +494,8 @@ open class OnlinePlayerService : AbstractPlayerService() {
     override fun onCreate() {
         super.onCreate()
         isServiceRunning = true
+        exoPlayer?.addListener(playerListener)
+        app.libre.crash.DiagnosticLogHelper.log("SVC_CREATE", "OnlinePlayerService created")
     }
 
     override fun onDestroy() {
@@ -503,6 +504,7 @@ open class OnlinePlayerService : AbstractPlayerService() {
         playCountJob?.cancel()
         serviceJob.cancel()
         persistPlaybackSnapshot()
+        app.libre.crash.DiagnosticLogHelper.log("SVC_DESTROY", "OnlinePlayerService destroyed")
         super.onDestroy()
     }
 
