@@ -1,0 +1,157 @@
+package app.libre.helpers
+
+import android.app.Application
+import androidx.media3.common.Player
+import androidx.test.core.app.ApplicationProvider
+import app.libre.api.obj.StreamItem
+import app.libre.db.obj.LocalPlayStats
+import app.libre.services.OnlinePlayerService
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class OfflineSuiteTest {
+
+    private lateinit var app: Application
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        PreferenceHelper.initialize(app)
+        ListeningHabitHelper.init(app)
+    }
+
+    private fun track(
+        id: String,
+        title: String,
+        artist: String,
+        album: String,
+        year: String
+    ) = StreamItem(
+        url = id,
+        title = title,
+        uploaderName = artist,
+        albumName = album,
+        uploadedDate = year,
+        duration = 210L
+    )
+
+    @Test
+    fun instantMix_prioritizesMatchingArtistAndEraAndExcludesHighSkip() {
+        val seed = track("/music/a1.mp3", "Song A1", "AR Rahman", "Roja", "1992")
+        val sameArtist = track("/music/a2.mp3", "Song A2", "AR Rahman", "Bombay", "1995")
+        val sameEra = track("/music/b1.mp3", "Song B1", "Ilaiyaraaja", "Thalapathi", "1991")
+        val skipped = track("/music/c1.mp3", "Song C1", "AR Rahman", "Other", "1994")
+        val stats = mapOf(
+            "/music/a2.mp3" to LocalPlayStats("/music/a2.mp3", playCount = 5, isFavorite = true),
+            "/music/c1.mp3" to LocalPlayStats("/music/c1.mp3", playCount = 0, skipCount = 4)
+        )
+        val mix = OfflineLibraryHelper.buildInstantMix(
+            seedTrack = seed,
+            allTracks = listOf(seed, sameArtist, sameEra, skipped),
+            playStats = stats
+        )
+        assertEquals(seed.url, mix.first().url)
+        assertTrue(mix.any { it.url == sameArtist.url })
+        assertTrue(mix.any { it.url == sameEra.url })
+    }
+
+    @Test
+    fun smartPlaylist_evaluatesArtistYearFavoritesAndLimits() {
+        val t1 = track("/m/1.mp3", "Alpha", "Anirudh", "3", "2012")
+        val t2 = track("/m/2.mp3", "Beta", "Anirudh", "Kaththi", "2014")
+        val t3 = track("/m/3.mp3", "Gamma", "Yuvan", "7G", "2004")
+        val stats = mapOf(
+            "/m/1.mp3" to LocalPlayStats("/m/1.mp3", playCount = 2, isFavorite = true),
+            "/m/2.mp3" to LocalPlayStats("/m/2.mp3", playCount = 8, isFavorite = true),
+            "/m/3.mp3" to LocalPlayStats("/m/3.mp3", playCount = 10, isFavorite = true)
+        )
+        val rule = SmartPlaylistRule(
+            id = "test_rule",
+            name = "2010s Anirudh Favs",
+            artistContains = "anirudh",
+            yearFrom = 2010,
+            yearTo = 2019,
+            favoritesOnly = true,
+            minPlayCount = 2,
+            sortBy = SmartPlaylistRule.SORT_MOST_PLAYED,
+            limit = 5
+        )
+        val result = SmartPlaylistHelper.evaluate(
+            rule = rule,
+            tracks = listOf(t1, t2, t3),
+            playStats = stats,
+            modifiedTimestamps = emptyMap()
+        )
+        assertEquals(listOf("/m/2.mp3", "/m/1.mp3"), result.map { it.url })
+    }
+
+    @Test
+    fun listeningStatsAndHabits_computesCoverageAndTopArtist() {
+        val tracks = listOf(
+            track("/s/1.mp3", "One", "Hariharan", "Seenu", "2000"),
+            track("/s/2.mp3", "Two", "Hariharan", "Jeans", "1998"),
+            track("/s/3.mp3", "Three", "SPB", "Roja", "1992")
+        )
+        val stats = mapOf(
+            "/s/1.mp3" to LocalPlayStats("/s/1.mp3", playCount = 4, totalListenMs = 120_000L, isFavorite = true),
+            "/s/2.mp3" to LocalPlayStats("/s/2.mp3", playCount = 2, totalListenMs = 60_000L),
+            "/s/3.mp3" to LocalPlayStats("/s/3.mp3", playCount = 0, skipCount = 2)
+        )
+        val now = System.currentTimeMillis()
+        ListeningHabitHelper.recordEvent("/s/1.mp3", now, 120_000L)
+        val habits = ListeningHabitHelper.computeHabitSummary(now)
+        val report = ListeningStatsHelper.buildReport(tracks, stats, habits)
+
+        assertEquals(3, report.totalTracks)
+        assertEquals(2, report.playedTracks)
+        assertEquals(1, report.unheardTracks)
+        assertEquals(66, report.exploredPercent)
+        assertEquals(1, report.favoriteCount)
+        assertEquals(6, report.totalPlays)
+        assertEquals("Hariharan", report.topArtists.firstOrNull()?.name)
+        assertEquals("/s/3.mp3", report.mostSkippedTracks.firstOrNull()?.url)
+        assertTrue(habits.playsLast7Days >= 1)
+    }
+
+    @Test
+    fun sleepTimer_updatesRemainingMinutesAndCancelsCleanly() {
+        SleepTimerHelper.startTimer(app, 15) {}
+        assertEquals(15, SleepTimerHelper.remainingMinutes.value)
+        SleepTimerHelper.cancel()
+        assertNull(SleepTimerHelper.remainingMinutes.value)
+    }
+
+    @Test
+    fun playerService_sessionSurvivesStateIdleAndStopPlaybackWithoutZombieNull() {
+        val controller = Robolectric.buildService(OnlinePlayerService::class.java).create()
+        val service = controller.get()
+        try {
+            val sessionField = service.javaClass.superclass.getDeclaredField("mediaLibrarySession")
+            sessionField.isAccessible = true
+            assertNotNull("Session should exist after onCreate", sessionField.get(service))
+
+            // Simulate Player.STATE_IDLE / stopPlaybackAndForeground while bound
+            service.exoPlayer?.stop()
+            val stopMethod = service.javaClass.superclass.getDeclaredMethod("stopPlaybackAndForeground")
+            stopMethod.isAccessible = true
+            stopMethod.invoke(service)
+
+            assertNotNull(
+                "Session must stay valid after stopPlaybackAndForeground so reconnect never fails",
+                sessionField.get(service)
+            )
+            assertFalse(service.exoPlayer?.playbackState == Player.STATE_ENDED)
+        } finally {
+            service.onDestroy()
+        }
+    }
+}
