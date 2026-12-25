@@ -116,19 +116,32 @@ object DiagnosticLogHelper {
     }
 
     fun readReport(context: Context): String {
-        val file = getLogFile(context.applicationContext)
-        val body = synchronized(lock) {
-            if (file.exists()) file.readText() else "(no diagnostic events recorded yet)"
+        val appCtx = context.applicationContext
+        val file = getLogFile(appCtx)
+        val rawEvents = synchronized(lock) {
+            if (file.exists()) file.readLines().takeLast(250) else emptyList()
         }
         val pkgInfo = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0)
+            appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
         }.getOrNull()
-        val header = buildString {
-            appendLine("=== Libre Diagnostics ===")
-            appendLine("App: ${pkgInfo?.versionName ?: "?"} | SDK: ${Build.VERSION.SDK_INT} (${Build.MODEL})")
-            appendLine("=======================")
-        }
-        return header + body.takeLast(32_000)
+        val rt = Runtime.getRuntime()
+        val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
+        val maxMb = rt.maxMemory() / (1024 * 1024)
+        val crashes = runCatching { CrashManager.getAllReports().take(3) }.getOrDefault(emptyList())
+
+        return buildString {
+            appendLine(
+                """{"env":{"pkg":"${appCtx.packageName}","ver":"${pkgInfo?.versionName ?: "?"}","sdk":${Build.VERSION.SDK_INT},"model":"${Build.MODEL}","abi":"${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}","memMb":"$usedMb/$maxMb","svcRunning":${app.libre.services.OnlinePlayerService.isServiceRunning},"queueSize":${app.libre.util.PlayingQueue.size()},"shuffled":${app.libre.util.PlayingQueue.isShuffled},"offlineMode":${app.libre.util.PlayingQueue.queueMode}}}"""
+            )
+            if (crashes.isNotEmpty()) {
+                appendLine("# crashes (${crashes.size})")
+                crashes.forEach { c ->
+                    appendLine(CrashReport.toJson(c))
+                }
+            }
+            appendLine("# events (${rawEvents.size})")
+            rawEvents.forEach { appendLine(it) }
+        }.takeLast(32_000)
     }
 
     fun clear(context: Context) {
