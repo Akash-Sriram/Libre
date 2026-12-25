@@ -85,21 +85,24 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.sheetSubtitle.text = subtitleText
         binding.sheetSubtitle.isVisible = subtitleText.isNotBlank()
 
+        val isOfflineOrigin = streamItem.source == "offline" || videoId.startsWith("/")
+
         // 2. Source badge
-        val isJioSaavn = app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId)
-        val isYtm = streamItem.source == "ytm" || (!isJioSaavn && (streamItem.url?.contains("music.youtube.com") == true || streamItem.url?.contains("/album/") == true || videoId.startsWith("OLAK") || videoId.startsWith("MPRE")))
+        val isJioSaavn = !isOfflineOrigin && app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId)
+        val isYtm = !isOfflineOrigin && (streamItem.source == "ytm" || (!isJioSaavn && (streamItem.url?.contains("music.youtube.com") == true || streamItem.url?.contains("/album/") == true || videoId.startsWith("OLAK") || videoId.startsWith("MPRE"))))
         binding.sheetSourceBadge.text = when {
+            isOfflineOrigin -> getString(R.string.source_offline_label)
             isJioSaavn -> "JioSaavn"
             isYtm -> "YouTube Music"
             else -> "YouTube"
         }
         val badgeColor = when {
-            isJioSaavn -> android.graphics.Color.parseColor("#00B368")
+            isOfflineOrigin || isJioSaavn -> android.graphics.Color.parseColor("#00B368")
             isYtm -> android.graphics.Color.parseColor("#FF0000")
             else -> android.graphics.Color.parseColor("#E53935")
         }
         val badgeBg = when {
-            isJioSaavn -> android.graphics.Color.parseColor("#2200B368")
+            isOfflineOrigin || isJioSaavn -> android.graphics.Color.parseColor("#2200B368")
             isYtm -> android.graphics.Color.parseColor("#22FF0000")
             else -> android.graphics.Color.parseColor("#22E53935")
         }
@@ -116,10 +119,10 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.actionAddToPlaylist.addSpringTouchFeedback()
         binding.actionToggleFavorite.addSpringTouchFeedback()
 
-        val hasLocalTrack = streamItem.source == "offline" ||
-            videoId.startsWith("/") ||
+        val hasLocalTrack = isOfflineOrigin ||
             app.libre.helpers.LocalAudioMatcher.getLocalPathFast(videoId) != null
-        if (hasLocalTrack) {
+        val showOfflineTrackActions = isOfflineOrigin || (isFromPlayer && hasLocalTrack)
+        if (showOfflineTrackActions) {
             binding.actionToggleFavorite.isVisible = true
             viewLifecycleOwner.lifecycleScope.launch {
                 val isFav = app.libre.helpers.LocalPlayStatsHelper.isFavorite(videoId)
@@ -203,6 +206,12 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                 binding.actionPlaybackSpeed.isVisible = true
                 binding.actionPlaybackSpeed.addSpringTouchFeedback()
                 binding.actionPlaybackSpeed.setOnClickListener {
+                    val cb = onPlaybackSpeedClick
+                    if (cb != null) {
+                        dismiss()
+                        cb.invoke()
+                        return@setOnClickListener
+                    }
                     val ctx = context ?: return@setOnClickListener
                     val labels = arrayOf("0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
                     val speeds = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -279,29 +288,21 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.actionCopyLink.addSpringTouchFeedback()
         binding.actionChannel.addSpringTouchFeedback()
 
-        // 5. Actions visibility
+        // 5. Actions visibility (strictly screen-specific)
         val isCurrentPlaying = isFromPlayer || PlayingQueue.getCurrent()?.url?.toID() == videoId
         binding.actionPlayNext.isGone = isCurrentPlaying
         binding.actionAddToQueue.isGone = isCurrentPlaying
-        binding.actionPlayBackground.isGone = isFromPlayer
-        binding.actionChannel.isGone = streamItem.uploaderUrl.isNullOrEmpty()
+        binding.actionPlayBackground.isGone = isFromPlayer || isOfflineOrigin
+        binding.actionShare.isGone = isOfflineOrigin
+        binding.actionCopyLink.isGone = isOfflineOrigin
+        binding.actionChannel.isGone = if (isOfflineOrigin) {
+            streamItem.uploaderName.isNullOrBlank()
+        } else {
+            streamItem.uploaderUrl.isNullOrEmpty()
+        }
 
         binding.actionPlaybackSpeed.isVisible = isFromPlayer
         binding.actionSleepTimer.isVisible = isFromPlayer
-        if (isFromPlayer) {
-            binding.actionPlaybackSpeed.addSpringTouchFeedback()
-            binding.actionSleepTimer.addSpringTouchFeedback()
-            binding.actionPlaybackSpeed.setOnClickListener {
-                val cb = onPlaybackSpeedClick
-                dismiss()
-                cb?.invoke()
-            }
-            binding.actionSleepTimer.setOnClickListener {
-                val cb = onSleepTimerClick
-                dismiss()
-                cb?.invoke()
-            }
-        }
 
         // 6. Action Clicks
         binding.actionPlayNext.setOnClickListener {
@@ -370,7 +371,6 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
             )
         }
 
-        val isOfflineOrigin = streamItem.source == "offline" || videoId.startsWith("/")
         binding.actionChannel.setOnClickListener {
             val artistName = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
             val fm = parentFragmentManager
