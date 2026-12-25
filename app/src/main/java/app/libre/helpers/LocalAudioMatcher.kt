@@ -1268,6 +1268,15 @@ object LocalAudioMatcher {
             return cached
         }
 
+        // Fast path: if MediaStore already supplied artist/album/year/trackNumber, only read binary genre
+        if (cached != null && cached !== EMPTY_TAGS && (cached.trackNumber != null || cached.year != null)) {
+            val fastGenre = extractGenreFromBinary(path)
+            val merged = cached.copy(genre = fastGenre ?: cached.genre, genreChecked = true)
+            tagCache[cacheKey] = merged
+            tagCache[path] = merged
+            return merged
+        }
+
         val tags = try {
             MediaMetadataRetriever().use { retriever ->
                 retriever.setDataSource(path)
@@ -1400,10 +1409,12 @@ object LocalAudioMatcher {
         val key = videoId.ifEmpty { title.orEmpty() }
         if (key.isEmpty()) return null
         val cached = tagCache[key]
-        if (cached != null) return if (cached === EMPTY_TAGS) null else cached
+        if (cached === EMPTY_TAGS) return null
+        if (cached != null && (cached.genre != null || cached.genreChecked)) return cached
 
         val path = resolvePath(videoId, title)
         if (path == null) {
+            if (cached != null) return cached
             // Negative cache so repeated calls for this online track take 0.0001ms
             tagCache[key] = EMPTY_TAGS
             return null
@@ -1413,7 +1424,7 @@ object LocalAudioMatcher {
             CoroutineScope(Dispatchers.IO).launch {
                 extractTagsForPath(key, path)
             }
-            return null
+            return cached
         }
         return extractTagsForPath(key, path)
     }

@@ -118,14 +118,27 @@ class MainSettings : BasePreferenceFragment() {
         }
 
         // Rescan Offline Audio
-        findPreference<Preference>("rescan_offline_songs")?.setOnPreferenceClickListener {
+        findPreference<Preference>("rescan_offline_songs")?.setOnPreferenceClickListener { pref ->
             val ctx = context ?: return@setOnPreferenceClickListener true
+            pref.summary = "Scanning offline library..."
             Toast.makeText(ctx, "Scanning offline audio...", Toast.LENGTH_SHORT).show()
             LocalAudioMatcher.startAutoScan(ctx) { count ->
                 if (!isAdded) return@startAutoScan
                 updateOfflineFolderSummary()
-                context?.let { safeCtx ->
-                    Toast.makeText(safeCtx, "Scan complete: $count tracks indexed", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch(Dispatchers.Default) {
+                    val items = LocalAudioMatcher.getAllOfflineStreamItems()
+                    val albums = app.libre.helpers.OfflineLibraryHelper.buildGroups(items, app.libre.helpers.OfflinePivot.ALBUMS, null).size
+                    val artists = app.libre.helpers.OfflineLibraryHelper.buildGroups(items, app.libre.helpers.OfflinePivot.ARTISTS, null).size
+                    val genres = app.libre.helpers.OfflineLibraryHelper.buildGroups(items, app.libre.helpers.OfflinePivot.GENRES, null)
+                        .count { !it.title.equals("Unknown Genre", ignoreCase = true) }
+                    val summaryText = "$count tracks · $albums albums · $artists artists · $genres genres"
+                    withContext(Dispatchers.Main) {
+                        if (!isAdded) return@withContext
+                        pref.summary = summaryText
+                        context?.let { safeCtx ->
+                            Toast.makeText(safeCtx, "Scan complete: $summaryText", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             }
             true
