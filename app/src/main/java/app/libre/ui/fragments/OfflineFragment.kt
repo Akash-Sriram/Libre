@@ -131,14 +131,25 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
             val currentTracks = trackAdapter.currentList.map { it.item }
             playLocalQueue(clicked, currentTracks)
         }
-        groupAdapter = OfflineGroupAdapter { entry ->
-            if (entry.key == SMART_CREATE_KEY) {
-                showCreateSmartPlaylistDialog()
-            } else {
-                selectedGroup = entry
-                renderCurrentView()
+        groupAdapter = OfflineGroupAdapter(
+            onGroupClick = { entry ->
+                if (entry.key == SMART_CREATE_KEY) {
+                    showSmartPlaylistEditorDialog(null)
+                } else {
+                    selectedGroup = entry
+                    renderCurrentView()
+                }
+            },
+            onGroupLongClick = { entry ->
+                if (offlinePivot == OfflinePivot.SMART_PLAYLISTS && entry.key != SMART_CREATE_KEY) {
+                    val rule = app.libre.helpers.SmartPlaylistHelper.loadRules()
+                        .firstOrNull { it.id == entry.key }
+                    if (rule != null) {
+                        showSmartPlaylistEditorDialog(rule)
+                    }
+                }
             }
-        }
+        )
 
         binding.offlineRecView.setHasFixedSize(false)
         binding.offlineRecView.itemAnimator = null
@@ -579,7 +590,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                         val createEntry = OfflineGroupEntry(
                             key = SMART_CREATE_KEY,
                             title = "+ New smart playlist",
-                            subtitle = "Create a rule-based dynamic playlist",
+                            subtitle = "Create multi-rule (AND / OR) dynamic playlist",
                             thumbnailUrl = "",
                             tracks = emptyList()
                         )
@@ -588,10 +599,11 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                                 rule, allTracks, playStatsMap, modifiedTimestamps
                             )
                             val countLabel = if (evaluated.size == 1) "1 song" else "${evaluated.size} songs"
+                            val modeTag = if (rule.matchMode == app.libre.helpers.SmartPlaylistRule.MATCH_ANY) "ANY" else "ALL"
                             OfflineGroupEntry(
                                 key = rule.id,
                                 title = rule.name,
-                                subtitle = countLabel,
+                                subtitle = "$countLabel · Match $modeTag · Hold to edit",
                                 thumbnailUrl = evaluated.firstOrNull()?.thumbnail.orEmpty(),
                                 tracks = evaluated
                             )
@@ -662,50 +674,267 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         }
     }
 
-    private fun showCreateSmartPlaylistDialog() {
+    private fun showSmartPlaylistEditorDialog(existing: app.libre.helpers.SmartPlaylistRule?) {
         val ctx = context ?: return
         val pad = (16 * resources.displayMetrics.density).toInt()
         val container = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, 0)
         }
-        val nameInput = android.widget.EditText(ctx).apply { hint = "Playlist name (e.g. 2000s Tamil)" }
-        val artistInput = android.widget.EditText(ctx).apply { hint = "Artist contains (optional)" }
-        val genreInput = android.widget.EditText(ctx).apply { hint = "Genre contains (optional)" }
+
+        val nameInput = android.widget.EditText(ctx).apply {
+            hint = "Playlist name (e.g. 2000s Tamil)"
+            setText(existing?.name.orEmpty())
+        }
+        container.addView(nameInput)
+
+        // Match ALL (AND) vs Match ANY (OR)
+        val matchGroup = android.widget.RadioGroup(ctx).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
+        val rbAll = android.widget.RadioButton(ctx).apply {
+            id = View.generateViewId()
+            text = "Match ALL (AND)"
+        }
+        val rbAny = android.widget.RadioButton(ctx).apply {
+            id = View.generateViewId()
+            text = "Match ANY (OR)"
+        }
+        matchGroup.addView(rbAll)
+        matchGroup.addView(rbAny)
+        matchGroup.check(
+            if (existing?.matchMode == app.libre.helpers.SmartPlaylistRule.MATCH_ANY) rbAny.id else rbAll.id
+        )
+        container.addView(matchGroup)
+
+        // Populated Genre & Artist pickers
+        val selectedGenres = existing?.genres?.toMutableSet() ?: linkedSetOf()
+        if (!existing?.genreContains.isNullOrBlank()) selectedGenres.add(existing!!.genreContains)
+        val selectedArtists = existing?.artists?.toMutableSet() ?: linkedSetOf()
+        if (!existing?.artistContains.isNullOrBlank()) selectedArtists.add(existing!!.artistContains)
+
+        val genreBtn = com.google.android.material.button.MaterialButton(
+            ctx,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            fun refreshText() {
+                text = if (selectedGenres.isEmpty()) "Genres: Any (tap to choose)"
+                else "Genres (${selectedGenres.size}): ${selectedGenres.joinToString(", ")}"
+            }
+            refreshText()
+            setOnClickListener {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val genres = withContext(Dispatchers.Default) {
+                        app.libre.helpers.SmartPlaylistHelper.extractLibraryGenres(allTracks)
+                    }
+                    if (!isAdded) return@launch
+                    if (genres.isEmpty()) {
+                        android.widget.Toast.makeText(ctx, "No genres indexed yet", android.widget.Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val items = genres.toTypedArray()
+                    val checked = BooleanArray(items.size) { idx ->
+                        selectedGenres.any { it.equals(items[idx], ignoreCase = true) }
+                    }
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                        .setTitle("Select Genres")
+                        .setMultiChoiceItems(items, checked) { _, which, isChecked ->
+                            if (isChecked) selectedGenres.add(items[which])
+                            else selectedGenres.removeAll { it.equals(items[which], ignoreCase = true) }
+                        }
+                        .setPositiveButton(R.string.okay) { _, _ -> refreshText() }
+                        .show()
+                }
+            }
+        }
+        container.addView(genreBtn)
+
+        val artistBtn = com.google.android.material.button.MaterialButton(
+            ctx,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            fun refreshText() {
+                text = if (selectedArtists.isEmpty()) "Artists: Any (tap to choose)"
+                else "Artists (${selectedArtists.size}): ${selectedArtists.take(3).joinToString(", ")}${if (selectedArtists.size > 3) "..." else ""}"
+            }
+            refreshText()
+            setOnClickListener {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val artists = withContext(Dispatchers.Default) {
+                        app.libre.helpers.SmartPlaylistHelper.extractLibraryArtists(allTracks)
+                    }
+                    if (!isAdded) return@launch
+                    if (artists.isEmpty()) {
+                        android.widget.Toast.makeText(ctx, "No artists indexed yet", android.widget.Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val items = artists.toTypedArray()
+                    val checked = BooleanArray(items.size) { idx ->
+                        selectedArtists.any { it.equals(items[idx], ignoreCase = true) }
+                    }
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                        .setTitle("Select Artists")
+                        .setMultiChoiceItems(items, checked) { _, which, isChecked ->
+                            if (isChecked) selectedArtists.add(items[which])
+                            else selectedArtists.removeAll { it.equals(items[which], ignoreCase = true) }
+                        }
+                        .setPositiveButton(R.string.okay) { _, _ -> refreshText() }
+                        .show()
+                }
+            }
+        }
+        container.addView(artistBtn)
+
+        // Dynamic multi-condition rules list
+        val conditions = existing?.conditions?.toMutableList() ?: mutableListOf()
+        val conditionsBox = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+        }
+        fun renderConditions() {
+            conditionsBox.removeAllViews()
+            conditions.forEachIndexed { idx, cond ->
+                val row = android.widget.LinearLayout(ctx).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(0, 4, 0, 4)
+                }
+                val label = android.widget.TextView(ctx).apply {
+                    text = "${cond.field} ${cond.op} \"${cond.value}\""
+                    layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val removeBtn = com.google.android.material.button.MaterialButton(
+                    ctx,
+                    null,
+                    com.google.android.material.R.attr.materialButtonOutlinedStyle
+                ).apply {
+                    text = "✕"
+                    setOnClickListener {
+                        conditions.removeAt(idx)
+                        renderConditions()
+                    }
+                }
+                row.addView(label)
+                row.addView(removeBtn)
+                conditionsBox.addView(row)
+            }
+        }
+        renderConditions()
+        container.addView(conditionsBox)
+
+        val addConditionBtn = com.google.android.material.button.MaterialButton(
+            ctx,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = "+ Add rule condition"
+            setOnClickListener {
+                val fields = arrayOf("Genre", "Artist", "Album", "Year", "Play Count", "Favorite")
+                val fieldKeys = arrayOf(
+                    app.libre.helpers.SmartCondition.FIELD_GENRE,
+                    app.libre.helpers.SmartCondition.FIELD_ARTIST,
+                    app.libre.helpers.SmartCondition.FIELD_ALBUM,
+                    app.libre.helpers.SmartCondition.FIELD_YEAR,
+                    app.libre.helpers.SmartCondition.FIELD_PLAY_COUNT,
+                    app.libre.helpers.SmartCondition.FIELD_FAVORITE
+                )
+                val ops = arrayOf("IS", "IS NOT", "CONTAINS", ">=", "<=")
+                val opKeys = arrayOf(
+                    app.libre.helpers.SmartCondition.OP_IS,
+                    app.libre.helpers.SmartCondition.OP_NOT,
+                    app.libre.helpers.SmartCondition.OP_CONTAINS,
+                    app.libre.helpers.SmartCondition.OP_GTE,
+                    app.libre.helpers.SmartCondition.OP_LTE
+                )
+                val sub = android.widget.LinearLayout(ctx).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setPadding(pad, pad / 2, pad, 0)
+                }
+                val fieldSpin = android.widget.Spinner(ctx).apply {
+                    adapter = android.widget.ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, fields)
+                }
+                val opSpin = android.widget.Spinner(ctx).apply {
+                    adapter = android.widget.ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, ops)
+                }
+                val valInput = android.widget.EditText(ctx).apply { hint = "Value (e.g. Tamil Songs, 2010, 3)" }
+                sub.addView(fieldSpin)
+                sub.addView(opSpin)
+                sub.addView(valInput)
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                    .setTitle("Add Condition")
+                    .setView(sub)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.okay) { _, _ ->
+                        val f = fieldKeys[fieldSpin.selectedItemPosition]
+                        val o = opKeys[opSpin.selectedItemPosition]
+                        val v = valInput.text?.toString()?.trim().orEmpty()
+                        if (v.isNotEmpty() || f == app.libre.helpers.SmartCondition.FIELD_FAVORITE) {
+                            conditions.add(app.libre.helpers.SmartCondition(f, o, v))
+                            renderConditions()
+                        }
+                    }
+                    .show()
+            }
+        }
+        container.addView(addConditionBtn)
+
         val yearFromInput = android.widget.EditText(ctx).apply {
-            hint = "Year from (e.g. 2000)"
+            hint = "Year from (optional)"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(existing?.yearFrom?.toString().orEmpty())
         }
         val yearToInput = android.widget.EditText(ctx).apply {
-            hint = "Year to (e.g. 2015)"
+            hint = "Year to (optional)"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(existing?.yearTo?.toString().orEmpty())
         }
         val minPlaysInput = android.widget.EditText(ctx).apply {
             hint = "Min play count (default 0)"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(existing?.minPlayCount?.takeIf { it > 0 }?.toString().orEmpty())
         }
         val limitInput = android.widget.EditText(ctx).apply {
             hint = "Max tracks (default 50, 0 = all)"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(existing?.limit?.toString() ?: "50")
         }
-        val favCheck = android.widget.CheckBox(ctx).apply { text = "Favorites only" }
+        val favCheck = android.widget.CheckBox(ctx).apply {
+            text = "Favorites only"
+            isChecked = existing?.favoritesOnly ?: false
+        }
+        val excludeSkipCheck = android.widget.CheckBox(ctx).apply {
+            text = "Exclude frequently skipped"
+            isChecked = existing?.excludeHighSkip ?: true
+        }
+        val sortOptions = listOf("Smart shuffle", "Most played", "Recently played", "Recently added", "Title (A–Z)")
         val sortSpinner = android.widget.Spinner(ctx).apply {
-            adapter = android.widget.ArrayAdapter(
-                ctx,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("Smart shuffle", "Most played", "Recently played", "Recently added", "Title (A–Z)")
-            )
+            adapter = android.widget.ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, sortOptions)
+            val initIdx = when (existing?.sortBy) {
+                app.libre.helpers.SmartPlaylistRule.SORT_MOST_PLAYED -> 1
+                app.libre.helpers.SmartPlaylistRule.SORT_RECENTLY_PLAYED -> 2
+                app.libre.helpers.SmartPlaylistRule.SORT_RECENTLY_ADDED -> 3
+                app.libre.helpers.SmartPlaylistRule.SORT_TITLE_AZ -> 4
+                else -> 0
+            }
+            setSelection(initIdx)
         }
-        listOf(nameInput, artistInput, genreInput, yearFromInput, yearToInput, minPlaysInput, limitInput, favCheck, sortSpinner)
+        listOf(yearFromInput, yearToInput, minPlaysInput, limitInput, favCheck, excludeSkipCheck, sortSpinner)
             .forEach { container.addView(it) }
 
         val scroll = android.widget.ScrollView(ctx).apply { addView(container) }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
-            .setTitle("New Smart Playlist")
+        val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle(if (existing == null) "New Smart Playlist" else "Edit Smart Playlist")
             .setView(scroll)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.okay) { _, _ ->
                 val name = nameInput.text?.toString()?.trim().orEmpty().ifBlank { "Smart Mix" }
+                val matchMode = if (matchGroup.checkedRadioButtonId == rbAny.id) {
+                    app.libre.helpers.SmartPlaylistRule.MATCH_ANY
+                } else {
+                    app.libre.helpers.SmartPlaylistRule.MATCH_ALL
+                }
                 val sortBy = when (sortSpinner.selectedItemPosition) {
                     1 -> app.libre.helpers.SmartPlaylistRule.SORT_MOST_PLAYED
                     2 -> app.libre.helpers.SmartPlaylistRule.SORT_RECENTLY_PLAYED
@@ -714,22 +943,31 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                     else -> app.libre.helpers.SmartPlaylistRule.SORT_SMART_SHUFFLE
                 }
                 val rule = app.libre.helpers.SmartPlaylistRule(
-                    id = "smart_${System.currentTimeMillis()}",
+                    id = existing?.id ?: "smart_${System.currentTimeMillis()}",
                     name = name,
-                    artistContains = artistInput.text?.toString()?.trim().orEmpty(),
-                    genreContains = genreInput.text?.toString()?.trim().orEmpty(),
                     yearFrom = yearFromInput.text?.toString()?.toIntOrNull(),
                     yearTo = yearToInput.text?.toString()?.toIntOrNull(),
                     favoritesOnly = favCheck.isChecked,
                     minPlayCount = minPlaysInput.text?.toString()?.toIntOrNull() ?: 0,
+                    maxPlayCount = existing?.maxPlayCount,
+                    excludeHighSkip = excludeSkipCheck.isChecked,
                     sortBy = sortBy,
-                    limit = limitInput.text?.toString()?.toIntOrNull() ?: 50
+                    limit = limitInput.text?.toString()?.toIntOrNull() ?: 50,
+                    matchMode = matchMode,
+                    genres = selectedGenres.toList(),
+                    artists = selectedArtists.toList(),
+                    conditions = conditions.toList()
                 )
-                val updated = app.libre.helpers.SmartPlaylistHelper.loadRules() + rule
-                app.libre.helpers.SmartPlaylistHelper.saveRules(updated)
+                app.libre.helpers.SmartPlaylistHelper.upsertRule(rule)
                 renderCurrentView()
             }
-            .show()
+        if (existing != null) {
+            builder.setNeutralButton(R.string.delete) { _, _ ->
+                app.libre.helpers.SmartPlaylistHelper.deleteRule(existing.id)
+                renderCurrentView()
+            }
+        }
+        builder.show()
     }
 
     companion object {

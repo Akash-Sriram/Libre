@@ -176,4 +176,33 @@ class OfflineSuiteTest {
         flacFile.delete()
         m4aFile.delete()
     }
+
+    @Test
+    fun smartPlaylist_supportsMultiRuleAndOrAndEditDelete() {
+        val t1 = track("/sp/1.mp3", "One", "AR Rahman", "Roja", "1992")
+        val t2 = track("/sp/2.mp3", "Two", "Yuvan", "7G", "2004")
+        val t3 = track("/sp/3.mp3", "Three", "Harris", "Minnale", "2001")
+        val stats = mapOf(
+            "/sp/1.mp3" to LocalPlayStats("/sp/1.mp3", playCount = 5, isFavorite = true),
+            "/sp/2.mp3" to LocalPlayStats("/sp/2.mp3", playCount = 1, isFavorite = false),
+            "/sp/3.mp3" to LocalPlayStats("/sp/3.mp3", playCount = 0, isFavorite = false)
+        )
+        val anyRule = SmartPlaylistRule(
+            id = "or_rule",
+            name = "Rahman OR 2004",
+            matchMode = SmartPlaylistRule.MATCH_ANY,
+            artists = listOf("AR Rahman"),
+            conditions = listOf(SmartCondition(SmartCondition.FIELD_YEAR, SmartCondition.OP_IS, "2004")),
+            sortBy = SmartPlaylistRule.SORT_TITLE_AZ
+        )
+        val matched = SmartPlaylistHelper.evaluate(anyRule, listOf(t1, t2, t3), stats, emptyMap())
+        assertEquals(listOf("/sp/1.mp3", "/sp/2.mp3"), matched.map { it.url })
+
+        SmartPlaylistHelper.upsertRule(anyRule)
+        assertTrue(SmartPlaylistHelper.loadRules().any { it.id == "or_rule" })
+        SmartPlaylistHelper.upsertRule(anyRule.copy(name = "Edited OR"))
+        assertEquals("Edited OR", SmartPlaylistHelper.loadRules().first { it.id == "or_rule" }.name)
+        SmartPlaylistHelper.deleteRule("or_rule")
+        assertFalse(SmartPlaylistHelper.loadRules().any { it.id == "or_rule" })
+    }
 }
