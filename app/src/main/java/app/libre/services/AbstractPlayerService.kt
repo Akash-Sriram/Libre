@@ -121,7 +121,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
             }
 
             STOP_SERVICE_ACTION -> {
-                onDestroy()
+                stopPlaybackAndForeground()
             }
 
             RUN_PLAYER_COMMAND_ACTION -> {
@@ -215,8 +215,14 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
                         !args.getBoolean(PlayerCommand.SET_AUTOPLAY_COUNTDOWN_ENABLED.name)
                 }
             }
+
+            args.containsKey(PlayerCommand.REFRESH_QUEUE_PREFETCH.name) -> {
+                onQueueOrderChanged()
+            }
         }
     }
+
+    protected open fun onQueueOrderChanged() = Unit
 
     /**
      * Clear the currently playing video and start playing the new provided [videoId]
@@ -232,8 +238,6 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
                 putString(IntentData.videoId, videoId)
             })
         }
-
-        exoPlayer?.clearMediaItems()
 
         this.videoId = videoId
 
@@ -265,7 +269,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
             }
 
             PlayerEvent.Stop -> {
-                onDestroy()
+                stopPlaybackAndForeground()
             }
 
             else -> Unit
@@ -316,8 +320,12 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
 
 
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
-        mediaLibrarySession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        if (mediaLibrarySession == null && !isDestroyed) {
+            createPlayerAndMediaSession()
+        }
+        return mediaLibrarySession
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -360,6 +368,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         val playerCommands = connectionResult.availablePlayerCommands.buildUpon()
             .add(Player.COMMAND_SEEK_TO_NEXT)
             .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .remove(Player.COMMAND_STOP)
             .build()
 
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -440,6 +449,19 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         return super.onMediaButtonEvent(session, controllerInfo, intent)
     }
 
+    protected fun stopPlaybackAndForeground() {
+        isTransitioning = false
+        handler.post {
+            runCatching {
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+            }
+        }
+        PlayingQueue.clear()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     private var isDestroyed = false
 
     override fun onDestroy() {
@@ -502,7 +524,7 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
             return
         }
         super.onTaskRemoved(rootIntent)
-        onDestroy()
+        stopPlaybackAndForeground()
     }
 
     /**
@@ -535,10 +557,12 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
         override fun getAvailableCommands(): Player.Commands {
             return super.getAvailableCommands().buildUpon()
                 .addAll(COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_NEXT)
+                .remove(COMMAND_STOP)
                 .build()
         }
 
         override fun isCommandAvailable(command: Int): Boolean {
+            if (command == COMMAND_STOP) return false
             if (command == COMMAND_SEEK_TO_NEXT || command == COMMAND_SEEK_TO_PREVIOUS) return true
 
             return super.isCommandAvailable(command)

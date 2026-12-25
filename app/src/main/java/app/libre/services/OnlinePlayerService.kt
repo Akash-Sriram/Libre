@@ -71,6 +71,18 @@ open class OnlinePlayerService : AbstractPlayerService() {
     private var fetchVideoInfoJob: Job? = null
     private var prefetchJob: Job? = null
 
+    override fun onQueueOrderChanged() {
+        prefetchJob?.cancel()
+        handler.post {
+            val player = exoPlayer ?: return@post
+            val nextIdx = (player.currentMediaItemIndex.coerceAtLeast(0)) + 1
+            if (player.mediaItemCount > nextIdx) {
+                player.removeMediaItems(nextIdx, player.mediaItemCount)
+            }
+            prefetchNextTrack()
+        }
+    }
+
     @androidx.annotation.VisibleForTesting
     internal fun prefetchNextTrack() {
         prefetchJob?.cancel()
@@ -110,25 +122,45 @@ open class OnlinePlayerService : AbstractPlayerService() {
     }
 
     private var isRecoveringFromError = false
+    private var consecutiveErrorCount = 0
     private var startPausedOnLaunch = false
     private var restorePositionMsOnLaunch = 0L
     private var isCurrentTrackOffline = false
     private var audioStreamIndex = 0
     private var playCountJob: kotlinx.coroutines.Job? = null
+    private var playCountTrackId: String? = null
+    private var playCountAccumulatedMs: Long = 0L
+    private var playCountSegmentStartMs: Long = 0L
     private var crossfadeJob: kotlinx.coroutines.Job? = null
     private var targetTrackVolume: Float = 1f
 
     private fun schedulePlayCount(trackId: String?) {
         playCountJob?.cancel()
         val id = trackId?.takeIf { it.isNotBlank() } ?: return
+        if (playCountTrackId != id) {
+            playCountTrackId = id
+            playCountAccumulatedMs = 0L
+        }
+        val remainingMs = (PLAY_COUNT_THRESHOLD_MS - playCountAccumulatedMs).coerceAtLeast(0L)
+        if (remainingMs == 0L) return
+        playCountSegmentStartMs = android.os.SystemClock.elapsedRealtime()
         playCountJob = scope.launch {
-            kotlinx.coroutines.delay(PLAY_COUNT_THRESHOLD_MS)
+            kotlinx.coroutines.delay(remainingMs)
             val stillPlaying = withContext(Dispatchers.Main) {
                 videoId == id && exoPlayer?.isPlaying == true
             }
             if (stillPlaying) {
+                playCountAccumulatedMs = PLAY_COUNT_THRESHOLD_MS
                 app.libre.helpers.LocalPlayStatsHelper.recordPlayAsync(id, listenMs = PLAY_COUNT_THRESHOLD_MS)
             }
+        }
+    }
+
+    private fun pausePlayCountTimer() {
+        playCountJob?.cancel()
+        if (playCountSegmentStartMs > 0L) {
+            playCountAccumulatedMs += (android.os.SystemClock.elapsedRealtime() - playCountSegmentStartMs).coerceAtLeast(0L)
+            playCountSegmentStartMs = 0L
         }
     }
 
@@ -173,9 +205,17 @@ open class OnlinePlayerService : AbstractPlayerService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             isActivelyPlayingAudio = isPlaying && isAudioOnlyPlayer
             if (isPlaying) {
+                consecutiveErrorCount = 0
                 schedulePlayCount(videoId)
             } else {
-                playCountJob?.cancel()
+                pausePlayCountTimer()
+                val player = exoPlayer
+                if (player != null && player.playbackState == Player.STATE_READY) {
+                    app.libre.crash.DiagnosticLogHelper.log(
+                        "PLAYBACK_PAUSE",
+                        "id=${if (hasVideoId()) videoId else "?"} suppression=${player.playbackSuppressionReason} playWhenReady=${player.playWhenReady}"
+                    )
+                }
                 if (PlayingQueue.isNotEmpty()) {
                     persistPlaybackSnapshot()
                 }
@@ -189,13 +229,14 @@ open class OnlinePlayerService : AbstractPlayerService() {
                 }
 
                 Player.STATE_IDLE -> {
-                    if (!isTransitioning) onDestroy()
+                    if (!isTransitioning) stopPlaybackAndForeground()
                 }
 
                 Player.STATE_BUFFERING -> {}
                 Player.STATE_READY -> {
                     isTransitioning = false
                     isRecoveringFromError = false
+                    consecutiveErrorCount = 0
                     prefetchNextTrack()
                     persistPlaybackSnapshot()
                 }
@@ -205,6 +246,10 @@ open class OnlinePlayerService : AbstractPlayerService() {
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val errorMsg = error.localizedMessage.orEmpty()
             Log.w("OnlinePlayerService", "Playback error encountered: $errorMsg (code=${error.errorCodeName})")
+            app.libre.crash.DiagnosticLogHelper.log(
+                "PLAYER_ERR",
+                "id=${if (hasVideoId()) videoId else "?"} code=${error.errorCodeName} msg=$errorMsg"
+            )
 
             val isHttpError = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
                     || errorMsg.contains("403")
@@ -269,12 +314,21 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
             val isLocalPlayback = videoId.startsWith("/") || app.libre.helpers.LocalAudioMatcher.getLocalPath(videoId) != null
             if (isLocalPlayback) {
+                consecutiveErrorCount += 1
                 val nextId = PlayingQueue.getNext()
-                if (nextId != null && nextId != videoId) {
-                    Log.w("OnlinePlayerService", "Local audio playback failed for $videoId; skipping to next track $nextId")
-                    playNextVideo(nextId)
+                if (consecutiveErrorCount <= 3 && nextId != null && nextId != videoId) {
+                    Log.w("OnlinePlayerService", "Local audio playback failed for $videoId (#$consecutiveErrorCount); skipping to next track $nextId")
+                    scope.launch {
+                        kotlinx.coroutines.delay(400L)
+                        withContext(Dispatchers.Main) {
+                            playNextVideo(nextId)
+                        }
+                    }
                     return
                 }
+                consecutiveErrorCount = 0
+                toastFromMainThread(errorMsg.ifBlank { getString(app.libre.R.string.unknown_error) })
+                return
             }
 
             super.onPlayerError(error)
@@ -303,7 +357,6 @@ open class OnlinePlayerService : AbstractPlayerService() {
 
         if (!playerData.keepQueue) PlayingQueue.clear()
 
-        exoPlayer?.addListener(playerListener)
         trackSelector?.updateParameters {
             setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, isAudioOnlyPlayer)
         }
@@ -453,7 +506,11 @@ open class OnlinePlayerService : AbstractPlayerService() {
     override fun onCreate() {
         super.onCreate()
         isServiceRunning = true
+        exoPlayer?.addListener(playerListener)
+        app.libre.crash.DiagnosticLogHelper.log("SVC_CREATE", "OnlinePlayerService created")
     }
+
+    private var serviceDestroyedLogged = false
 
     override fun onDestroy() {
         isServiceRunning = false
@@ -461,6 +518,10 @@ open class OnlinePlayerService : AbstractPlayerService() {
         playCountJob?.cancel()
         serviceJob.cancel()
         persistPlaybackSnapshot()
+        if (!serviceDestroyedLogged) {
+            serviceDestroyedLogged = true
+            app.libre.crash.DiagnosticLogHelper.log("SVC_DESTROY", "OnlinePlayerService destroyed")
+        }
         super.onDestroy()
     }
 
@@ -497,7 +558,34 @@ open class OnlinePlayerService : AbstractPlayerService() {
             if (!canAutoPlay) return
         }
 
-        val nextVideo = nextId ?: PlayingQueue.getNext() ?: return
+        val nextVideo = nextId ?: PlayingQueue.getNext()
+        if (nextVideo == null) {
+            val autoContinueEnabled = runCatching {
+                app.libre.helpers.PreferenceHelper.getBoolean(
+                    app.libre.constants.PreferenceKeys.AUTO_CONTINUE_OFFLINE,
+                    true
+                )
+            }.getOrDefault(true)
+            if (autoContinueEnabled && isCurrentTrackOffline && isAudioOnlyPlayer && PlayingQueue.repeatMode == Player.REPEAT_MODE_OFF) {
+                val seedItem = PlayingQueue.getCurrent() ?: return
+                scope.launch {
+                    val similarTail = withContext(Dispatchers.IO) {
+                        app.libre.helpers.LocalAudioMatcher.ensureLoaded(applicationContext)
+                        val allTracks = app.libre.helpers.LocalAudioMatcher.getAllOfflineStreamItems()
+                        val stats = app.libre.helpers.LocalPlayStatsHelper.loadPlayStatsMap()
+                        app.libre.helpers.OfflineLibraryHelper.buildInstantMix(seedItem, allTracks, stats).drop(1)
+                    }
+                    if (similarTail.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            PlayingQueue.add(*similarTail.toTypedArray())
+                            val autoNext = PlayingQueue.getNext()
+                            if (autoNext != null) navigateVideo(autoNext)
+                        }
+                    }
+                }
+            }
+            return
+        }
 
         // play new video on background
         navigateVideo(nextVideo)

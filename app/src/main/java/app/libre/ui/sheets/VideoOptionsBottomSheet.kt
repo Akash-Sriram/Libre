@@ -85,21 +85,24 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.sheetSubtitle.text = subtitleText
         binding.sheetSubtitle.isVisible = subtitleText.isNotBlank()
 
+        val isOfflineOrigin = streamItem.source == "offline" || videoId.startsWith("/")
+
         // 2. Source badge
-        val isJioSaavn = app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId)
-        val isYtm = streamItem.source == "ytm" || (!isJioSaavn && (streamItem.url?.contains("music.youtube.com") == true || streamItem.url?.contains("/album/") == true || videoId.startsWith("OLAK") || videoId.startsWith("MPRE")))
+        val isJioSaavn = !isOfflineOrigin && app.libre.helpers.JioSaavnHelper.isJioSaavn(videoId)
+        val isYtm = !isOfflineOrigin && (streamItem.source == "ytm" || (!isJioSaavn && (streamItem.url?.contains("music.youtube.com") == true || streamItem.url?.contains("/album/") == true || videoId.startsWith("OLAK") || videoId.startsWith("MPRE"))))
         binding.sheetSourceBadge.text = when {
+            isOfflineOrigin -> getString(R.string.source_offline_label)
             isJioSaavn -> "JioSaavn"
             isYtm -> "YouTube Music"
             else -> "YouTube"
         }
         val badgeColor = when {
-            isJioSaavn -> android.graphics.Color.parseColor("#00B368")
+            isOfflineOrigin || isJioSaavn -> android.graphics.Color.parseColor("#00B368")
             isYtm -> android.graphics.Color.parseColor("#FF0000")
             else -> android.graphics.Color.parseColor("#E53935")
         }
         val badgeBg = when {
-            isJioSaavn -> android.graphics.Color.parseColor("#2200B368")
+            isOfflineOrigin || isJioSaavn -> android.graphics.Color.parseColor("#2200B368")
             isYtm -> android.graphics.Color.parseColor("#22FF0000")
             else -> android.graphics.Color.parseColor("#22E53935")
         }
@@ -116,10 +119,10 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.actionAddToPlaylist.addSpringTouchFeedback()
         binding.actionToggleFavorite.addSpringTouchFeedback()
 
-        val hasLocalTrack = streamItem.source == "offline" ||
-            videoId.startsWith("/") ||
+        val hasLocalTrack = isOfflineOrigin ||
             app.libre.helpers.LocalAudioMatcher.getLocalPathFast(videoId) != null
-        if (hasLocalTrack) {
+        val showOfflineTrackActions = isOfflineOrigin || (isFromPlayer && hasLocalTrack)
+        if (showOfflineTrackActions) {
             binding.actionToggleFavorite.isVisible = true
             viewLifecycleOwner.lifecycleScope.launch {
                 val isFav = app.libre.helpers.LocalPlayStatsHelper.isFavorite(videoId)
@@ -171,6 +174,73 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                 }
             }
 
+            binding.actionSleepTimer.isVisible = true
+            binding.actionSleepTimer.addSpringTouchFeedback()
+            val activeMin = app.libre.helpers.SleepTimerHelper.remainingMinutes.value
+            binding.labelSleepTimer.text = if (activeMin != null) {
+                "${getString(R.string.sleep_timer)} ($activeMin min left)"
+            } else {
+                getString(R.string.sleep_timer)
+            }
+            binding.actionSleepTimer.setOnClickListener {
+                val ctx = context ?: return@setOnClickListener
+                val labels = arrayOf("Off", "15 minutes", "30 minutes", "45 minutes", "60 minutes")
+                val mins = intArrayOf(0, 15, 30, 45, 60)
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                    .setTitle(R.string.sleep_timer)
+                    .setItems(labels) { _, which ->
+                        val chosen = mins[which]
+                        if (chosen == 0) {
+                            app.libre.helpers.SleepTimerHelper.cancel()
+                        } else {
+                            app.libre.helpers.SleepTimerHelper.startTimer(ctx, chosen) {
+                                app.libre.helpers.BackgroundHelper.stopBackgroundPlay(ctx)
+                            }
+                        }
+                        dismiss()
+                    }
+                    .show()
+            }
+
+            if (isFromPlayer) {
+                binding.actionPlaybackSpeed.isVisible = true
+                binding.actionPlaybackSpeed.addSpringTouchFeedback()
+                binding.actionPlaybackSpeed.setOnClickListener {
+                    val cb = onPlaybackSpeedClick
+                    if (cb != null) {
+                        dismiss()
+                        cb.invoke()
+                        return@setOnClickListener
+                    }
+                    val ctx = context ?: return@setOnClickListener
+                    val labels = arrayOf("0.75x", "1.0x (Normal)", "1.25x", "1.5x", "2.0x")
+                    val speeds = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                        .setTitle(R.string.playback_speed)
+                        .setItems(labels) { _, which ->
+                            val speed = speeds[which]
+                            val token = androidx.media3.session.SessionToken(
+                                ctx.applicationContext,
+                                android.content.ComponentName(ctx.applicationContext, app.libre.services.OnlinePlayerService::class.java)
+                            )
+                            val future = androidx.media3.session.MediaController.Builder(ctx.applicationContext, token).buildAsync()
+                            com.google.common.util.concurrent.Futures.addCallback(
+                                future,
+                                object : com.google.common.util.concurrent.FutureCallback<androidx.media3.session.MediaController> {
+                                    override fun onSuccess(result: androidx.media3.session.MediaController?) {
+                                        result?.setPlaybackSpeed(speed)
+                                        result?.release()
+                                    }
+                                    override fun onFailure(t: Throwable) = Unit
+                                },
+                                androidx.core.content.ContextCompat.getMainExecutor(ctx)
+                            )
+                            dismiss()
+                        }
+                        .show()
+                }
+            }
+
             binding.actionAudioInfo.isVisible = true
             binding.actionAudioInfo.addSpringTouchFeedback()
             binding.actionAudioInfo.setOnClickListener {
@@ -218,29 +288,21 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         binding.actionCopyLink.addSpringTouchFeedback()
         binding.actionChannel.addSpringTouchFeedback()
 
-        // 5. Actions visibility
+        // 5. Actions visibility (strictly screen-specific)
         val isCurrentPlaying = isFromPlayer || PlayingQueue.getCurrent()?.url?.toID() == videoId
         binding.actionPlayNext.isGone = isCurrentPlaying
         binding.actionAddToQueue.isGone = isCurrentPlaying
-        binding.actionPlayBackground.isGone = isFromPlayer
-        binding.actionChannel.isGone = streamItem.uploaderUrl.isNullOrEmpty()
+        binding.actionPlayBackground.isGone = isFromPlayer || isOfflineOrigin
+        binding.actionShare.isGone = isOfflineOrigin
+        binding.actionCopyLink.isGone = isOfflineOrigin
+        binding.actionChannel.isGone = if (isOfflineOrigin) {
+            streamItem.uploaderName.isNullOrBlank()
+        } else {
+            streamItem.uploaderUrl.isNullOrEmpty()
+        }
 
         binding.actionPlaybackSpeed.isVisible = isFromPlayer
         binding.actionSleepTimer.isVisible = isFromPlayer
-        if (isFromPlayer) {
-            binding.actionPlaybackSpeed.addSpringTouchFeedback()
-            binding.actionSleepTimer.addSpringTouchFeedback()
-            binding.actionPlaybackSpeed.setOnClickListener {
-                val cb = onPlaybackSpeedClick
-                dismiss()
-                cb?.invoke()
-            }
-            binding.actionSleepTimer.setOnClickListener {
-                val cb = onSleepTimerClick
-                dismiss()
-                cb?.invoke()
-            }
-        }
 
         // 6. Action Clicks
         binding.actionPlayNext.setOnClickListener {
@@ -310,8 +372,19 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         }
 
         binding.actionChannel.setOnClickListener {
+            val artistName = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
+            val fm = parentFragmentManager
             dismiss()
-            NavigationHelper.navigateChannel(requireContext(), streamItem.uploaderUrl, streamItem.uploaderName)
+            if (isOfflineOrigin) {
+                if (artistName.isNotBlank()) {
+                    OfflineGroupBottomSheet.newInstance(
+                        app.libre.helpers.OfflinePivot.ARTISTS,
+                        artistName
+                    ).show(fm, OfflineGroupBottomSheet::class.java.name)
+                }
+            } else {
+                NavigationHelper.navigateChannel(requireContext(), streamItem.uploaderUrl, streamItem.uploaderName)
+            }
         }
 
         // 8. Go to album
@@ -319,14 +392,28 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
         val isInAlbum = arguments?.getBoolean("is_in_album", false) ?: false
         val candidateAlbumId = streamItem.albumId
         val albumName = streamItem.albumName?.takeIf { it.isNotBlank() }
-            ?: if (isLocalPlaylist || isFromPlayer) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(videoId, streamItem.title) else null
-        val hasAlbum = !isInAlbum && (isYouTube || !candidateAlbumId.isNullOrBlank() || !albumName.isNullOrBlank())
+            ?: if (isOfflineOrigin || isLocalPlaylist || isFromPlayer) app.libre.helpers.LocalAudioMatcher.getAlbumFromFile(videoId, streamItem.title) else null
+        val hasAlbum = !isInAlbum && if (isOfflineOrigin) {
+            !albumName.isNullOrBlank()
+        } else {
+            isYouTube || !candidateAlbumId.isNullOrBlank() || !albumName.isNullOrBlank()
+        }
         binding.actionAlbum.isVisible = hasAlbum
         if (hasAlbum) {
             binding.actionAlbum.addSpringTouchFeedback()
             binding.actionAlbumText.text = "Go to album"
             binding.actionAlbum.setOnClickListener {
+                val fm = parentFragmentManager
                 dismiss()
+                if (isOfflineOrigin) {
+                    if (!albumName.isNullOrBlank()) {
+                        OfflineGroupBottomSheet.newInstance(
+                            app.libre.helpers.OfflinePivot.ALBUMS,
+                            albumName
+                        ).show(fm, OfflineGroupBottomSheet::class.java.name)
+                    }
+                    return@setOnClickListener
+                }
                 val context = requireContext()
                 if (!candidateAlbumId.isNullOrBlank() && (candidateAlbumId.startsWith("MPRE") || candidateAlbumId.startsWith("OLAK") || candidateAlbumId.startsWith("VL") || candidateAlbumId.startsWith("PL") || candidateAlbumId.startsWith("jsa_album_"))) {
                     NavigationHelper.navigatePlaylist(context, candidateAlbumId, app.libre.enums.PlaylistType.PUBLIC)
@@ -370,6 +457,18 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
                     }
                 }
             }
+        }
+    }
+
+    private fun minimizeAudioPlayer() {
+        val host = activity as? app.libre.ui.activities.AbstractPlayerHostActivity ?: return
+        val audioFrag = host.supportFragmentManager.fragments
+            .filterIsInstance<app.libre.ui.fragments.AudioPlayerFragment>()
+            .firstOrNull()
+        if (audioFrag != null) {
+            audioFrag.minimizePlayerToMini()
+        } else {
+            host.minimizePlayerContainerLayout()
         }
     }
 

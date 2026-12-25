@@ -13,5 +13,7 @@ object PreferenceKeys {
     const val ACTIVE_COLLECT_PLAYLIST_NAME = "active_collect_playlist_name"
     const val REPLAYGAIN_ENABLED = "replaygain_enabled"
     const val CROSSFADE_DURATION_MS = "crossfade_duration_ms"
+    const val AUTO_CONTINUE_OFFLINE = "auto_continue_offline"
+    const val SMART_PLAYLISTS_JSON = "smart_playlists_json"
     const val ONBOARDING_COMPLETED = "onboarding_completed"
 }

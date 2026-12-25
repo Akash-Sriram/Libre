@@ -372,6 +372,7 @@
                     app:tint="?attr/colorOnSurface" />
 
                 <TextView
+                    android:id="@+id/label_sleep_timer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="16dp"

@@ -724,6 +724,16 @@
     <string name="offline_mix_decade">Decade mix</string>
     <string name="audio_details">Audio details</string>
     <string name="instant_mix">Instant mix (Play similar)</string>
+    <string name="auto_continue_title">Auto-continue offline radio</string>
+    <string name="auto_continue_summary">Automatically queue similar local tracks when an offline queue ends</string>
+    <string name="diagnostic_logs">Playback &amp; freeze diagnostics</string>
+    <string name="diagnostic_logs_summary">Inspect playback pauses, disconnects, and system kills</string>
+    <string name="go_to_artist">Go to artist</string>
+    <string name="smart_playlists">Smart playlists</string>
+    <string name="settings_category_offline">Offline Library &amp; Playback</string>
+    <string name="settings_category_online">Online &amp; Links</string>
+    <string name="settings_category_backup">Backup &amp; Restore</string>
+    <string name="settings_category_diagnostics">System &amp; Diagnostics</string>
     <string name="onboarding_title">Welcome to Libre</string>
     <string name="onboarding_subtitle">Your offline and online music player. Grant permissions below, then restore a backup or start fresh.</string>
     <string name="onboarding_permissions_header">Permissions</string>

@@ -510,7 +510,7 @@ object LocalAudioMatcher {
                     }
 
                     val title = rawTitle?.trim()?.takeIf { it.isNotBlank() }
-                    val tags = LocalAudioTags(artist, album, year, trackNumber, albumArtist, genre, title)
+                    val tags = LocalAudioTags(artist, album, year, trackNumber, albumArtist, genre, title, genreChecked = genre != null)
                     tagCache[file.absolutePath] = tags
                     tagCache[file.name] = tags
 
@@ -519,6 +519,7 @@ object LocalAudioMatcher {
                         ?: artist?.let { playlistTracksMap["${normalizeTitle(it)} $normalizedTitle"] }
                         ?: artist?.let { playlistTracksMap["$normalizedTitle ${normalizeTitle(it)}"] }
                         ?: file.absolutePath
+                    tagCache[resolvedId] = tags
 
                     if (resolvedId !in alreadyKnown && resolvedId !in newlyFound) {
                         newlyFound[resolvedId] = file.absolutePath
@@ -1218,7 +1219,8 @@ object LocalAudioMatcher {
         val albumArtist: String? = null,
         val genre: String? = null,
         val title: String? = null,
-        val durationSeconds: Long = 0L
+        val durationSeconds: Long = 0L,
+        val genreChecked: Boolean = false
     )
 
     val tagCache = ConcurrentHashMap<String, LocalAudioTags>()
@@ -1258,7 +1260,22 @@ object LocalAudioMatcher {
 
     private fun extractTagsForPath(cacheKey: String, path: String): LocalAudioTags {
         val cached = tagCache[cacheKey] ?: tagCache[path]
-        if (cached != null && cached !== EMPTY_TAGS && (cached.trackNumber != null || cached.year != null)) return cached
+        if (cached != null &&
+            cached !== EMPTY_TAGS &&
+            (cached.trackNumber != null || cached.year != null) &&
+            (cached.genre != null || cached.genreChecked)
+        ) {
+            return cached
+        }
+
+        // Fast path: if MediaStore already supplied artist/album/year/trackNumber, only read binary genre
+        if (cached != null && cached !== EMPTY_TAGS && (cached.trackNumber != null || cached.year != null)) {
+            val fastGenre = extractGenreFromBinary(path)
+            val merged = cached.copy(genre = fastGenre ?: cached.genre, genreChecked = true)
+            tagCache[cacheKey] = merged
+            tagCache[path] = merged
+            return merged
+        }
 
         val tags = try {
             MediaMetadataRetriever().use { retriever ->
@@ -1284,47 +1301,84 @@ object LocalAudioMatcher {
                 val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
 
-                LocalAudioTags(artist, album, year, trackNumber, albumArtist, genre, title, durationMs / 1000L)
+                LocalAudioTags(artist, album, year, trackNumber, albumArtist, genre, title, durationMs / 1000L, genreChecked = true)
             }
         } catch (_: Exception) {
             val binaryGenre = extractGenreFromBinary(path)
-            LocalAudioTags(null, null, null, null, null, binaryGenre, null)
+            LocalAudioTags(null, null, null, null, null, binaryGenre, null, genreChecked = true)
         }
         tagCache[cacheKey] = tags
         tagCache[path] = tags
         return tags
     }
 
-    private fun extractGenreFromBinary(path: String): String? {
+    internal fun extractGenreFromBinary(path: String): String? {
         return try {
             val file = File(path)
             if (!file.exists() || file.length() < 32) return null
-            val size = minOf(file.length(), 256 * 1024).toInt()
-            val buffer = ByteArray(size)
-            FileInputStream(file).use { it.read(buffer) }
-            val raw = String(buffer, charset("ISO-8859-1"))
+            val fileLen = file.length()
+            val windowSize = 256 * 1024
+            val chunks = mutableListOf<String>()
 
-            // 1. M4A / MP4 atom \xa9gen
-            val genIdx = raw.indexOf("\u00a9gen")
-            if (genIdx != -1) {
-                val dataIdx = raw.indexOf("data", genIdx)
-                if (dataIdx != -1 && dataIdx - genIdx <= 20) {
-                    val textStart = dataIdx + 12
-                    val textLen = minOf(64, raw.length - textStart)
-                    val genreRaw = raw.substring(textStart, textStart + textLen)
-                    val clean = genreRaw.takeWhile { it >= ' ' && it != '\u0000' && it.code != 127 }.trim()
-                    if (clean.isNotEmpty()) return clean
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                val headSize = minOf(fileLen, windowSize.toLong()).toInt()
+                val headBuf = ByteArray(headSize)
+                raf.readFully(headBuf)
+                chunks.add(String(headBuf, charset("ISO-8859-1")))
+
+                if (fileLen > windowSize) {
+                    val tailStart = maxOf(0L, fileLen - windowSize)
+                    val tailSize = (fileLen - tailStart).toInt()
+                    val tailBuf = ByteArray(tailSize)
+                    raf.seek(tailStart)
+                    raf.readFully(tailBuf)
+                    chunks.add(String(tailBuf, charset("ISO-8859-1")))
                 }
             }
 
-            // 2. MP3 ID3v2 TCON frame
-            val tconIdx = raw.indexOf("TCON")
-            if (tconIdx != -1) {
-                val textStart = tconIdx + 10 // TCON (4) + size (4) + flags (2)
-                if (textStart < raw.length) {
-                    val textLen = minOf(64, raw.length - textStart)
-                    val genreRaw = raw.substring(textStart, textStart + textLen).replace("\u0000", "")
-                    val clean = genreRaw.takeWhile { it >= ' ' && it.code != 127 }.trim()
+            for (raw in chunks) {
+                // 1. M4A / MP4 atom ©gen (use exact 'data' sub-atom size so it never bleeds into next atom like 'trkn')
+                val genIdx = raw.indexOf("\u00a9gen")
+                if (genIdx != -1) {
+                    val dataIdx = raw.indexOf("data", genIdx)
+                    if (dataIdx != -1 && dataIdx - genIdx <= 24 && dataIdx >= 4) {
+                        val dataSize = ((raw[dataIdx - 4].code and 0xFF) shl 24) or
+                            ((raw[dataIdx - 3].code and 0xFF) shl 16) or
+                            ((raw[dataIdx - 2].code and 0xFF) shl 8) or
+                            (raw[dataIdx - 1].code and 0xFF)
+                        val textStart = dataIdx + 12
+                        val payloadLen = (dataSize - 16).coerceIn(0, 128)
+                        if (textStart < raw.length && payloadLen > 0) {
+                            val textLen = minOf(payloadLen, raw.length - textStart)
+                            val clean = cleanGenreBytes(raw.substring(textStart, textStart + textLen))
+                            if (clean.isNotEmpty()) return clean
+                        }
+                    }
+                }
+
+                // 2. MP3 ID3v2 TCON frame (handles ISO-8859-1, UTF-8, UTF-16 BOM)
+                val tconIdx = raw.indexOf("TCON")
+                if (tconIdx != -1) {
+                    val textStart = tconIdx + 10 // TCON (4) + size (4) + flags (2)
+                    if (textStart < raw.length) {
+                        val frameSize = ((raw[tconIdx + 4].code and 0xFF) shl 24) or
+                            ((raw[tconIdx + 5].code and 0xFF) shl 16) or
+                            ((raw[tconIdx + 6].code and 0xFF) shl 8) or
+                            (raw[tconIdx + 7].code and 0xFF)
+                        val textLen = if (frameSize in 1..128) {
+                            minOf(frameSize, raw.length - textStart)
+                        } else {
+                            minOf(64, raw.length - textStart)
+                        }
+                        val clean = cleanGenreBytes(raw.substring(textStart, textStart + textLen))
+                        if (clean.isNotEmpty()) return clean
+                    }
+                }
+
+                // 3. Vorbis Comment (FLAC / Opus / OGG): GENRE=Value
+                val vorbisMatch = Regex("(?i)GENRE=([^\u0000\\r\\n]{1,64})").find(raw)
+                if (vorbisMatch != null) {
+                    val clean = cleanGenreBytes(vorbisMatch.groupValues[1])
                     if (clean.isNotEmpty()) return clean
                 }
             }
@@ -1333,6 +1387,17 @@ object LocalAudioMatcher {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun cleanGenreBytes(raw: String): String {
+        val stripped = raw
+            .replace("\u00ff\u00fe", "")
+            .replace("\u00fe\u00ff", "")
+            .replace("\u0000", "")
+        return stripped
+            .dropWhile { it < ' ' || it.code == 127 }
+            .takeWhile { it >= ' ' && it.code != 127 }
+            .trim()
     }
 
     private fun resolvePath(videoId: String, title: String? = null): String? {
@@ -1355,10 +1420,12 @@ object LocalAudioMatcher {
         val key = videoId.ifEmpty { title.orEmpty() }
         if (key.isEmpty()) return null
         val cached = tagCache[key]
-        if (cached != null) return if (cached === EMPTY_TAGS) null else cached
+        if (cached === EMPTY_TAGS) return null
+        if (cached != null && (cached.genre != null || cached.genreChecked)) return cached
 
         val path = resolvePath(videoId, title)
         if (path == null) {
+            if (cached != null) return cached
             // Negative cache so repeated calls for this online track take 0.0001ms
             tagCache[key] = EMPTY_TAGS
             return null
@@ -1368,7 +1435,7 @@ object LocalAudioMatcher {
             CoroutineScope(Dispatchers.IO).launch {
                 extractTagsForPath(key, path)
             }
-            return null
+            return cached
         }
         return extractTagsForPath(key, path)
     }

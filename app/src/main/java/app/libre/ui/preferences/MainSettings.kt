@@ -118,14 +118,27 @@ class MainSettings : BasePreferenceFragment() {
         }
 
         // Rescan Offline Audio
-        findPreference<Preference>("rescan_offline_songs")?.setOnPreferenceClickListener {
+        findPreference<Preference>("rescan_offline_songs")?.setOnPreferenceClickListener { pref ->
             val ctx = context ?: return@setOnPreferenceClickListener true
+            pref.summary = "Scanning offline library..."
             Toast.makeText(ctx, "Scanning offline audio...", Toast.LENGTH_SHORT).show()
             LocalAudioMatcher.startAutoScan(ctx) { count ->
                 if (!isAdded) return@startAutoScan
                 updateOfflineFolderSummary()
-                context?.let { safeCtx ->
-                    Toast.makeText(safeCtx, "Scan complete: $count tracks indexed", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch(Dispatchers.Default) {
+                    val items = LocalAudioMatcher.getAllOfflineStreamItems()
+                    val albums = app.libre.helpers.OfflineLibraryHelper.buildGroups(items, app.libre.helpers.OfflinePivot.ALBUMS, null).size
+                    val artists = app.libre.helpers.OfflineLibraryHelper.buildGroups(items, app.libre.helpers.OfflinePivot.ARTISTS, null).size
+                    val genres = app.libre.helpers.OfflineLibraryHelper.buildGroups(items, app.libre.helpers.OfflinePivot.GENRES, null)
+                        .count { !it.title.equals("Unknown Genre", ignoreCase = true) }
+                    val summaryText = "$count tracks · $albums albums · $artists artists · $genres genres"
+                    withContext(Dispatchers.Main) {
+                        if (!isAdded) return@withContext
+                        pref.summary = summaryText
+                        context?.let { safeCtx ->
+                            Toast.makeText(safeCtx, "Scan complete: $summaryText", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             }
             true
@@ -232,6 +245,35 @@ class MainSettings : BasePreferenceFragment() {
                     android.widget.Toast.makeText(requireContext(), "Crash logs cleared", android.widget.Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
                 }
+            }
+            true
+        }
+
+        findPreference<Preference>("diagnostic_logs")?.setOnPreferenceClickListener {
+            val reportText = app.libre.crash.DiagnosticLogHelper.readReport(requireContext())
+            val dialogView = layoutInflater.inflate(R.layout.dialog_crash_logs, null)
+            val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.diagnostic_logs)
+                .setView(dialogView)
+                .setPositiveButton(R.string.close, null)
+                .create()
+            dialog.show()
+            dialogView.findViewById<android.widget.TextView>(R.id.crash_text).text = reportText
+            dialogView.findViewById<android.widget.Button>(R.id.btn_copy).setOnClickListener {
+                app.libre.helpers.ClipboardHelper.save(requireContext(), text = reportText, notify = true)
+            }
+            dialogView.findViewById<android.widget.Button>(R.id.btn_share).setOnClickListener {
+                val sendIntent = Intent().apply {
+                    action = Intent.ACTION_SEND
+                    putExtra(Intent.EXTRA_TEXT, reportText)
+                    type = "text/plain"
+                }
+                startActivity(Intent.createChooser(sendIntent, getString(R.string.share)))
+            }
+            dialogView.findViewById<android.widget.Button>(R.id.btn_clear).setOnClickListener {
+                app.libre.crash.DiagnosticLogHelper.clear(requireContext())
+                android.widget.Toast.makeText(requireContext(), "Diagnostic log cleared", android.widget.Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
             }
             true
         }

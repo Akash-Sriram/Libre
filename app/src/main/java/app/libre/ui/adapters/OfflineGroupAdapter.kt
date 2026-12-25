@@ -28,7 +28,8 @@ data class OfflineGroupEntry(
  * Renders square cover cards when [useGridCards] is enabled (Albums/Artists) and compact rows otherwise.
  */
 class OfflineGroupAdapter(
-    private val onGroupClick: (OfflineGroupEntry) -> Unit
+    private val onGroupClick: (OfflineGroupEntry) -> Unit,
+    private val onGroupLongClick: ((OfflineGroupEntry) -> Unit)? = null
 ) : ListAdapter<OfflineGroupEntry, RecyclerView.ViewHolder>(
     DiffUtilItemCallback(
         areItemsTheSame = { old, new -> old.key == new.key },
@@ -79,6 +80,10 @@ class OfflineGroupAdapter(
                 }
                 root.addSpringTouchFeedback(0.96f)
                 root.setOnClickListener { onGroupClick(entry) }
+                root.setOnLongClickListener {
+                    onGroupLongClick?.invoke(entry)
+                    onGroupLongClick != null
+                }
             }
             is RowHolder -> with(holder.binding) {
                 videoTitle.text = entry.title
@@ -103,6 +108,10 @@ class OfflineGroupAdapter(
                 }
                 root.addSpringTouchFeedback(0.96f)
                 root.setOnClickListener { onGroupClick(entry) }
+                root.setOnLongClickListener {
+                    onGroupLongClick?.invoke(entry)
+                    onGroupLongClick != null
+                }
             }
         }
     }
