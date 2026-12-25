@@ -2,7 +2,7 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <PreferenceCategory app:title="@string/storage_and_offline_sync">
+    <PreferenceCategory app:title="@string/settings_category_offline">
         <Preference
             android:icon="@drawable/ic_download_folder"
             app:key="offline_songs_pref"
@@ -21,6 +21,46 @@
             app:title="@string/wifi_sync_server"
             app:summary="@string/wifi_sync_stopped" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:icon="@drawable/ic_volume_up"
+            android:summary="@string/replaygain_summary"
+            android:title="@string/replaygain_title"
+            app:key="replaygain_enabled" />
+
+        <ListPreference
+            android:defaultValue="0"
+            android:icon="@drawable/ic_shuffle"
+            android:title="@string/crossfade_title"
+            app:entries="@array/crossfadeOptions"
+            app:entryValues="@array/crossfadeOptionValues"
+            app:key="crossfade_duration_ms"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:icon="@drawable/ic_playlist"
+            android:summary="@string/auto_continue_summary"
+            android:title="@string/auto_continue_title"
+            app:key="auto_continue_offline" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/settings_category_online">
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:icon="@drawable/ic_audio"
+            android:summary="@string/auto_music_audio_mode_summary"
+            android:title="@string/auto_music_audio_mode"
+            app:key="auto_music_audio_mode" />
+
+        <Preference
+            android:icon="@drawable/ic_share"
+            app:key="open_supported_links"
+            app:title="@string/open_supported_links_title"
+            app:summary="@string/open_supported_links_summary" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/settings_category_backup">
         <Preference
             android:icon="@drawable/ic_backup"
             app:key="backup_folder"
@@ -47,45 +87,7 @@
             app:summary="@string/restore_backup_summary" />
     </PreferenceCategory>
 
-    <PreferenceCategory app:title="@string/streaming_category">
-        <SwitchPreferenceCompat
-            android:defaultValue="true"
-            android:icon="@drawable/ic_audio"
-            android:summary="@string/auto_music_audio_mode_summary"
-            android:title="@string/auto_music_audio_mode"
-            app:key="auto_music_audio_mode" />
-
-        <SwitchPreferenceCompat
-            android:defaultValue="true"
-            android:icon="@drawable/ic_volume_up"
-            android:summary="@string/replaygain_summary"
-            android:title="@string/replaygain_title"
-            app:key="replaygain_enabled" />
-
-        <ListPreference
-            android:defaultValue="0"
-            android:icon="@drawable/ic_shuffle"
-            android:title="@string/crossfade_title"
-            app:entries="@array/crossfadeOptions"
-            app:entryValues="@array/crossfadeOptionValues"
-            app:key="crossfade_duration_ms"
-            app:useSimpleSummaryProvider="true" />
-
-        <SwitchPreferenceCompat
-            android:defaultValue="true"
-            android:icon="@drawable/ic_playlist"
-            android:summary="@string/auto_continue_summary"
-            android:title="@string/auto_continue_title"
-            app:key="auto_continue_offline" />
-    </PreferenceCategory>
-
-    <PreferenceCategory app:title="@string/settings_category_system">
-        <Preference
-            android:icon="@drawable/ic_share"
-            app:key="open_supported_links"
-            app:title="@string/open_supported_links_title"
-            app:summary="@string/open_supported_links_summary" />
-
+    <PreferenceCategory app:title="@string/settings_category_diagnostics">
         <Preference
             android:icon="@drawable/ic_error"
             app:key="crash_logs"
