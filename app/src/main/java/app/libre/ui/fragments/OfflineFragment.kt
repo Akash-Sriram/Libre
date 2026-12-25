@@ -63,6 +63,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
     private var playStatsMap: Map<String, LocalPlayStats> = emptyMap()
     private var offlinePivot = OfflinePivot.HOME
     private var inLibraryMode = false
+    private var inStatsMode = false
     private var offlineSortOrder = app.libre.helpers.OfflineSortOrder.TITLE_AZ
     private var selectedGroup: OfflineGroupEntry? = null
     private var renderJob: Job? = null
@@ -70,6 +71,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
     private var lastRenderedQuery: String? = null
 
     private lateinit var homeAdapter: OfflineHomeAdapter
+    private lateinit var statsAdapter: app.libre.ui.adapters.OfflineStatsAdapter
     private lateinit var trackAdapter: PlaylistAdapter
     private lateinit var groupAdapter: OfflineGroupAdapter
     private lateinit var tileAdapter: app.libre.ui.adapters.OfflineLibraryTileAdapter
@@ -105,6 +107,9 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         }
         lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int): Int {
+                if (::statsAdapter.isInitialized && recView.adapter === statsAdapter) {
+                    return lm.spanCount
+                }
                 if (recView.adapter === homeAdapter &&
                     position in 0 until homeAdapter.currentList.size &&
                     homeAdapter.getItemViewType(position) != OfflineHomeAdapter.VIEW_TYPE_TRACK
@@ -122,6 +127,9 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
 
         homeAdapter = OfflineHomeAdapter { clicked, queueList ->
             playLocalQueue(clicked, queueList)
+        }
+        statsAdapter = app.libre.ui.adapters.OfflineStatsAdapter { clicked, queueSource ->
+            playLocalQueue(clicked, queueSource)
         }
         trackAdapter = PlaylistAdapter(
             playlistId = PlaylistsHelper.OFFLINE_PLAYLIST_ID,
@@ -228,12 +236,17 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         }
 
         binding.offlinePivotChips.check(
-            if (inLibraryMode) R.id.chip_offline_library else R.id.chip_offline_home
+            when {
+                inLibraryMode -> R.id.chip_offline_library
+                inStatsMode -> R.id.chip_offline_stats
+                else -> R.id.chip_offline_home
+            }
         )
 
         binding.offlinePivotChips.setOnCheckedStateChangeListener { _, checkedIds ->
             val checkedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
             inLibraryMode = checkedId == R.id.chip_offline_library
+            inStatsMode = checkedId == R.id.chip_offline_stats
             offlinePivot = OfflinePivot.HOME
             selectedGroup = null
             renderCurrentView()
@@ -316,6 +329,7 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
         if (allTracks.isEmpty()) return
         app.libre.helpers.OfflineNavigationBridge.pendingTarget.value = null
         inLibraryMode = true
+        inStatsMode = false
         offlinePivot = target.pivot
         val groups = OfflineLibraryHelper.buildGroups(allTracks, target.pivot, null)
         val matched = groups.firstOrNull { it.title.equals(target.groupTitle, ignoreCase = true) }
@@ -410,6 +424,121 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                 b.offlineRecView.adapter = tileAdapter
             }
             updateRecyclerLayoutManager()
+            return
+        }
+
+        if (inStatsMode && offlinePivot == OfflinePivot.HOME && trimmedQuery.isEmpty() && activeGroup == null) {
+            b.offlineGroupHeader.isGone = true
+            if (b.offlineRecView.adapter !== statsAdapter) {
+                b.offlineRecView.adapter = statsAdapter
+            }
+            updateRecyclerLayoutManager()
+            renderJob = viewLifecycleOwner.lifecycleScope.launch {
+                val rows = withContext(Dispatchers.Default) {
+                    val habits = app.libre.helpers.ListeningHabitHelper.computeHabitSummary()
+                    val report = app.libre.helpers.ListeningStatsHelper.buildReport(
+                        tracks = allTracks,
+                        playStats = playStatsMap,
+                        habits = habits
+                    )
+                    buildList {
+                        add(
+                            app.libre.ui.adapters.OfflineStatsRow.OverviewCard(report) {
+                                launchBackgroundMix {
+                                    app.libre.util.PlayingQueue.smartShuffleList(report.unheardPool).take(100)
+                                }
+                            }
+                        )
+                        if (report.topArtists.isNotEmpty()) {
+                            add(app.libre.ui.adapters.OfflineStatsRow.Header("top_artists", "Top Artists"))
+                            report.topArtists.forEachIndexed { idx, g ->
+                                val time = app.libre.helpers.ListeningStatsHelper.formatDurationSummary(g.listenMs)
+                                add(
+                                    app.libre.ui.adapters.OfflineStatsRow.GroupStat(
+                                        category = "artist",
+                                        rank = idx + 1,
+                                        name = g.name,
+                                        subtitle = "${g.playCount} plays · $time"
+                                    ) {
+                                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(OfflinePivot.ARTISTS, g.name)
+                                    }
+                                )
+                            }
+                        }
+                        if (report.topAlbums.isNotEmpty()) {
+                            add(app.libre.ui.adapters.OfflineStatsRow.Header("top_albums", "Top Albums"))
+                            report.topAlbums.forEachIndexed { idx, g ->
+                                val time = app.libre.helpers.ListeningStatsHelper.formatDurationSummary(g.listenMs)
+                                add(
+                                    app.libre.ui.adapters.OfflineStatsRow.GroupStat(
+                                        category = "album",
+                                        rank = idx + 1,
+                                        name = g.name,
+                                        subtitle = "${g.playCount} plays · $time"
+                                    ) {
+                                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(OfflinePivot.ALBUMS, g.name)
+                                    }
+                                )
+                            }
+                        }
+                        if (report.topGenres.isNotEmpty()) {
+                            add(app.libre.ui.adapters.OfflineStatsRow.Header("top_genres", "Top Genres"))
+                            report.topGenres.forEachIndexed { idx, g ->
+                                add(
+                                    app.libre.ui.adapters.OfflineStatsRow.GroupStat(
+                                        category = "genre",
+                                        rank = idx + 1,
+                                        name = g.name,
+                                        subtitle = "${g.playCount} plays"
+                                    ) {
+                                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(OfflinePivot.GENRES, g.name)
+                                    }
+                                )
+                            }
+                        }
+                        if (report.topDecades.isNotEmpty()) {
+                            add(app.libre.ui.adapters.OfflineStatsRow.Header("top_decades", "Top Eras"))
+                            report.topDecades.forEachIndexed { idx, g ->
+                                add(
+                                    app.libre.ui.adapters.OfflineStatsRow.GroupStat(
+                                        category = "decade",
+                                        rank = idx + 1,
+                                        name = g.name,
+                                        subtitle = "${g.playCount} plays"
+                                    ) {
+                                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(OfflinePivot.YEARS, g.name.removeSuffix("s"))
+                                    }
+                                )
+                            }
+                        }
+                        if (report.topTracks.isNotEmpty()) {
+                            add(
+                                app.libre.ui.adapters.OfflineStatsRow.Header(
+                                    id = "top_tracks",
+                                    title = "Most Played Tracks",
+                                    trailingLabel = getString(R.string.play_all)
+                                ) {
+                                    playLocalQueue(report.topTracks.first(), report.topTracks)
+                                }
+                            )
+                            report.topTracks.forEach { item ->
+                                val plays = playStatsMap[item.url.orEmpty().toID()]?.playCount ?: 0
+                                add(app.libre.ui.adapters.OfflineStatsRow.Track("top", item, "$plays plays", report.topTracks))
+                            }
+                        }
+                        if (report.mostSkippedTracks.isNotEmpty()) {
+                            add(app.libre.ui.adapters.OfflineStatsRow.Header("most_skipped", "Frequently Skipped"))
+                            report.mostSkippedTracks.forEach { item ->
+                                val skips = playStatsMap[item.url.orEmpty().toID()]?.skipCount ?: 0
+                                add(app.libre.ui.adapters.OfflineStatsRow.Track("skipped", item, "Skipped ${skips}x", report.mostSkippedTracks))
+                            }
+                        }
+                    }
+                }
+                val currentBinding = _binding ?: return@launch
+                currentBinding.nothingHere.isVisible = allTracks.isEmpty()
+                statsAdapter.submitList(rows)
+            }
             return
         }
 

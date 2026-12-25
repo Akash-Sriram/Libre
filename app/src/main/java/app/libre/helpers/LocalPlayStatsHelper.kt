@@ -53,6 +53,7 @@ object LocalPlayStatsHelper {
         ioScope.launch {
             runCatching {
                 DatabaseHolder.Database.localPlayStatsDao().recordPlay(key, nowMs, listenMs)
+                ListeningHabitHelper.recordEvent(key, nowMs, listenMs)
                 _statsVersion.value = _statsVersion.value + 1L
             }
         }

@@ -52,6 +52,7 @@ class LibreApp : Application(), androidx.work.Configuration.Provider {
          */
         app.libre.crash.CrashManager.init(this)
         app.libre.crash.DiagnosticLogHelper.init(this)
+        app.libre.helpers.ListeningHabitHelper.init(this)
         val defaultExceptionHandler = Thread.getDefaultUncaughtExceptionHandler()
         val exceptionHandler = ExceptionHandler(defaultExceptionHandler)
         Thread.setDefaultUncaughtExceptionHandler(exceptionHandler)
