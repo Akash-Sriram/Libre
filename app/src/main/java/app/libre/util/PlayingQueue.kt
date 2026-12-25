@@ -406,6 +406,11 @@ object PlayingQueue {
                 val shuffledUpcoming = smartShuffleList(upcoming)
                 queue.clear()
                 queue.addAll(currentAndPast + shuffledUpcoming)
+            } else if (original.size > 1 && current != null) {
+                val others = original.filter { it.url?.toID() != current.url?.toID() }
+                queue.clear()
+                queue.add(current)
+                queue.addAll(smartShuffleList(others))
             }
             unshuffledQueue = original
             currentStream = current

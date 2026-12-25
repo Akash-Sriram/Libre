@@ -71,6 +71,18 @@ open class OnlinePlayerService : AbstractPlayerService() {
     private var fetchVideoInfoJob: Job? = null
     private var prefetchJob: Job? = null
 
+    override fun onQueueOrderChanged() {
+        prefetchJob?.cancel()
+        handler.post {
+            val player = exoPlayer ?: return@post
+            val nextIdx = (player.currentMediaItemIndex.coerceAtLeast(0)) + 1
+            if (player.mediaItemCount > nextIdx) {
+                player.removeMediaItems(nextIdx, player.mediaItemCount)
+            }
+            prefetchNextTrack()
+        }
+    }
+
     @androidx.annotation.VisibleForTesting
     internal fun prefetchNextTrack() {
         prefetchJob?.cancel()

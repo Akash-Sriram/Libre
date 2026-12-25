@@ -215,8 +215,14 @@ abstract class AbstractPlayerService : MediaLibraryService(), MediaLibrarySessio
                         !args.getBoolean(PlayerCommand.SET_AUTOPLAY_COUNTDOWN_ENABLED.name)
                 }
             }
+
+            args.containsKey(PlayerCommand.REFRESH_QUEUE_PREFETCH.name) -> {
+                onQueueOrderChanged()
+            }
         }
     }
+
+    protected open fun onQueueOrderChanged() = Unit
 
     /**
      * Clear the currently playing video and start playing the new provided [videoId]

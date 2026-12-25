@@ -32,7 +32,8 @@ class PlayingQueueSheet : ExpandedBottomSheet(R.layout.queue_bottom_sheet) {
 
         binding.optionsRecycler.layoutManager = LinearLayoutManager(context)
         binding.optionsRecycler.setHasFixedSize(true)
-        binding.optionsRecycler.setItemViewCacheSize(20)
+        binding.optionsRecycler.setItemViewCacheSize(30)
+        binding.optionsRecycler.itemAnimator = null
         val adapter = PlayingQueueAdapter { videoId ->
             setFragmentResult(
                 PLAYING_QUEUE_REQUEST_KEY,
@@ -66,6 +67,10 @@ class PlayingQueueSheet : ExpandedBottomSheet(R.layout.queue_bottom_sheet) {
                 PlayingQueue.shuffleUpcoming()
                 adapter.notifyItemRangeChanged(start, count)
                 updateQueueHeader()
+                setFragmentResult(
+                    PLAYING_QUEUE_REQUEST_KEY,
+                    Bundle().apply { putBoolean(EXTRA_QUEUE_REORDERED, true) }
+                )
             }
         }
 
@@ -164,6 +169,10 @@ class PlayingQueueSheet : ExpandedBottomSheet(R.layout.queue_bottom_sheet) {
                 }
                 adapter.notifyDataSetChanged()
                 updateQueueHeader()
+                setFragmentResult(
+                    PLAYING_QUEUE_REQUEST_KEY,
+                    Bundle().apply { putBoolean(EXTRA_QUEUE_REORDERED, true) }
+                )
             }
         }.show(childFragmentManager)
     }
@@ -175,5 +184,6 @@ class PlayingQueueSheet : ExpandedBottomSheet(R.layout.queue_bottom_sheet) {
 
     companion object {
         const val PLAYING_QUEUE_REQUEST_KEY = "playing_queue_request_key"
+        const val EXTRA_QUEUE_REORDERED = "extra_queue_reordered"
     }
 }

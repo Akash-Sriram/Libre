@@ -184,6 +184,14 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             PlayingQueueSheet.PLAYING_QUEUE_REQUEST_KEY,
             viewLifecycleOwner
         ) { _, args ->
+            if (args.getBoolean(PlayingQueueSheet.EXTRA_QUEUE_REORDERED, false)) {
+                playerController?.sendCustomCommand(
+                    app.libre.services.AbstractPlayerService.runPlayerActionCommand,
+                    androidx.core.os.bundleOf(app.libre.enums.PlayerCommand.REFRESH_QUEUE_PREFETCH.name to true)
+                )
+                updateShuffleButtonState()
+                return@setFragmentResultListener
+            }
             playerController?.navigateVideo(
                 args.getString(IntentData.videoId) ?: return@setFragmentResultListener
             )
@@ -279,6 +287,10 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
             it.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
             if (PlayingQueue.size() > 1) {
                 PlayingQueue.toggleShuffle()
+                playerController?.sendCustomCommand(
+                    app.libre.services.AbstractPlayerService.runPlayerActionCommand,
+                    androidx.core.os.bundleOf(app.libre.enums.PlayerCommand.REFRESH_QUEUE_PREFETCH.name to true)
+                )
                 updateShuffleButtonState()
                 it.animate().rotationBy(360f).setDuration(400).start()
             }
