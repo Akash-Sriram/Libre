@@ -372,14 +372,14 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
 
         binding.actionChannel.setOnClickListener {
             val artistName = app.libre.helpers.LocalArtistFormatter.stripTopicSuffix(streamItem.uploaderName)
+            val fm = parentFragmentManager
             dismiss()
             if (hasLocalTrack) {
                 if (artistName.isNotBlank()) {
-                    minimizeAudioPlayer()
-                    app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                    OfflineGroupBottomSheet.newInstance(
                         app.libre.helpers.OfflinePivot.ARTISTS,
                         artistName
-                    )
+                    ).show(fm, OfflineGroupBottomSheet::class.java.name)
                 }
             } else {
                 NavigationHelper.navigateChannel(requireContext(), streamItem.uploaderUrl, streamItem.uploaderName)
@@ -402,14 +402,14 @@ class VideoOptionsBottomSheet : ExpandedBottomSheet(R.layout.sheet_video_options
             binding.actionAlbum.addSpringTouchFeedback()
             binding.actionAlbumText.text = "Go to album"
             binding.actionAlbum.setOnClickListener {
+                val fm = parentFragmentManager
                 dismiss()
                 if (hasLocalTrack) {
                     if (!albumName.isNullOrBlank()) {
-                        minimizeAudioPlayer()
-                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                        OfflineGroupBottomSheet.newInstance(
                             app.libre.helpers.OfflinePivot.ALBUMS,
                             albumName
-                        )
+                        ).show(fm, OfflineGroupBottomSheet::class.java.name)
                     }
                     return@setOnClickListener
                 }

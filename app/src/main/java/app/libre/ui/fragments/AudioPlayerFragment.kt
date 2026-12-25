@@ -698,11 +698,10 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
         binding.uploader.text = cleanArtist
         binding.uploader.setOnClickListener {
             if ((isOffline || hasLocalCopy) && cleanArtist.isNotBlank()) {
-                minimizePlayerToMini()
-                app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                app.libre.ui.sheets.OfflineGroupBottomSheet.newInstance(
                     app.libre.helpers.OfflinePivot.ARTISTS,
                     cleanArtist
-                )
+                ).show(childFragmentManager, app.libre.ui.sheets.OfflineGroupBottomSheet::class.java.name)
             } else {
                 val uploaderId = metadata.composer?.toString()
                 NavigationHelper.navigateChannel(requireContext(), uploaderId, cleanArtist)
@@ -737,11 +736,10 @@ class AudioPlayerFragment : BasePlayerFragment(R.layout.fragment_audio_player) {
 
             if (isOffline || hasLocalCopy) {
                 if (!resolvedAlbumName.isNullOrBlank()) {
-                    minimizePlayerToMini()
-                    app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(
+                    app.libre.ui.sheets.OfflineGroupBottomSheet.newInstance(
                         app.libre.helpers.OfflinePivot.ALBUMS,
                         resolvedAlbumName
-                    )
+                    ).show(childFragmentManager, app.libre.ui.sheets.OfflineGroupBottomSheet::class.java.name)
                 }
                 return@setOnClickListener
             }
