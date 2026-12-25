@@ -443,11 +443,19 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                     )
                     buildList {
                         add(
-                            app.libre.ui.adapters.OfflineStatsRow.OverviewCard(report) {
-                                launchBackgroundMix {
-                                    app.libre.util.PlayingQueue.smartShuffleList(report.unheardPool).take(100)
+                            app.libre.ui.adapters.OfflineStatsRow.OverviewCard(
+                                report = report,
+                                onPlayUnheard = {
+                                    launchBackgroundMix {
+                                        app.libre.util.PlayingQueue.smartShuffleList(report.unheardPool).take(100)
+                                    }
+                                },
+                                onPlayFavorites = {
+                                    launchBackgroundMix {
+                                        app.libre.util.PlayingQueue.smartShuffleList(report.favoritePool)
+                                    }
                                 }
-                            }
+                            )
                         )
                         if (report.topArtists.isNotEmpty()) {
                             add(app.libre.ui.adapters.OfflineStatsRow.Header("top_artists", "Top Artists"))
@@ -458,9 +466,13 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                                         category = "artist",
                                         rank = idx + 1,
                                         name = g.name,
-                                        subtitle = "${g.playCount} plays · $time"
+                                        subtitle = "${g.playCount} plays · $time",
+                                        thumbnailUrl = g.thumbnailUrl
                                     ) {
-                                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(OfflinePivot.ARTISTS, g.name)
+                                        app.libre.ui.sheets.OfflineGroupBottomSheet.newInstance(
+                                            OfflinePivot.ARTISTS,
+                                            g.name
+                                        ).show(childFragmentManager, app.libre.ui.sheets.OfflineGroupBottomSheet::class.java.name)
                                     }
                                 )
                             }
@@ -474,9 +486,13 @@ class OfflineFragment : DynamicLayoutManagerFragment(R.layout.fragment_offline) 
                                         category = "album",
                                         rank = idx + 1,
                                         name = g.name,
-                                        subtitle = "${g.playCount} plays · $time"
+                                        subtitle = "${g.playCount} plays · $time",
+                                        thumbnailUrl = g.thumbnailUrl
                                     ) {
-                                        app.libre.helpers.OfflineNavigationBridge.requestOpenGroup(OfflinePivot.ALBUMS, g.name)
+                                        app.libre.ui.sheets.OfflineGroupBottomSheet.newInstance(
+                                            OfflinePivot.ALBUMS,
+                                            g.name
+                                        ).show(childFragmentManager, app.libre.ui.sheets.OfflineGroupBottomSheet::class.java.name)
                                     }
                                 )
                             }

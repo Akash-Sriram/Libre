@@ -8,7 +8,8 @@ data class StatGroupEntry(
     val name: String,
     val playCount: Int,
     val listenMs: Long,
-    val trackCount: Int
+    val trackCount: Int,
+    val thumbnailUrl: String? = null
 )
 
 data class ListeningStatsReport(
@@ -26,7 +27,8 @@ data class ListeningStatsReport(
     val topDecades: List<StatGroupEntry>,
     val topTracks: List<StreamItem>,
     val mostSkippedTracks: List<StreamItem>,
-    val unheardPool: List<StreamItem>
+    val unheardPool: List<StreamItem>,
+    val favoritePool: List<StreamItem> = emptyList()
 )
 
 /**
@@ -54,14 +56,20 @@ object ListeningStatsHelper {
         val playedItems = mutableListOf<Pair<StreamItem, LocalPlayStats>>()
         val skippedItems = mutableListOf<Pair<StreamItem, LocalPlayStats>>()
         val unheardPool = mutableListOf<StreamItem>()
+        val favoritePool = mutableListOf<StreamItem>()
+        val groupThumbs = linkedMapOf<String, String?>()
 
-        fun bump(map: MutableMap<String, MutableList<Long>>, key: String?, plays: Int, listenMs: Long) {
+        fun bump(map: MutableMap<String, MutableList<Long>>, thumbKeyPrefix: String, key: String?, plays: Int, listenMs: Long, thumb: String?) {
             val clean = key?.trim().orEmpty()
             if (clean.isEmpty()) return
             val bucket = map.getOrPut(clean) { mutableListOf(0L, 0L, 0L) }
             bucket[0] += plays.toLong()
             bucket[1] += listenMs
             bucket[2] += 1L
+            val gk = "$thumbKeyPrefix:$clean"
+            if (groupThumbs[gk].isNullOrBlank() && !thumb.isNullOrBlank()) {
+                groupThumbs[gk] = thumb
+            }
         }
 
         for (item in tracks) {
@@ -69,7 +77,10 @@ object ListeningStatsHelper {
             val st = playStats[vid]
             val plays = st?.playCount ?: 0
             val listenMs = st?.totalListenMs ?: 0L
-            if (st?.isFavorite == true) favoriteCount++
+            if (st?.isFavorite == true) {
+                favoriteCount++
+                favoritePool.add(item)
+            }
 
             if (plays > 0 && st != null) {
                 playedTracks++
@@ -79,14 +90,14 @@ object ListeningStatsHelper {
 
                 val tags = LocalAudioMatcher.tagCache[vid]
                 val primaryArtist = LocalArtistFormatter.splitArtists(tags?.artist ?: item.uploaderName).firstOrNull()
-                bump(artistAgg, primaryArtist, plays, listenMs)
-                bump(albumAgg, tags?.album ?: item.albumName, plays, listenMs)
-                bump(genreAgg, tags?.genre, plays, listenMs)
+                bump(artistAgg, "artist", primaryArtist, plays, listenMs, item.thumbnail)
+                bump(albumAgg, "album", tags?.album ?: item.albumName, plays, listenMs, item.thumbnail)
+                bump(genreAgg, "genre", tags?.genre, plays, listenMs, item.thumbnail)
 
                 val rawYear = item.uploadedDate?.takeIf { it.isNotBlank() } ?: tags?.year.orEmpty()
                 val yr = yearRegex.find(rawYear)?.value?.toIntOrNull()
                 if (yr != null) {
-                    bump(decadeAgg, "${(yr / 10) * 10}s", plays, listenMs)
+                    bump(decadeAgg, "decade", "${(yr / 10) * 10}s", plays, listenMs, item.thumbnail)
                 }
             } else {
                 unheardPool.add(item)
@@ -97,9 +108,9 @@ object ListeningStatsHelper {
             }
         }
 
-        fun topList(map: Map<String, MutableList<Long>>, limit: Int = 5): List<StatGroupEntry> =
+        fun topList(map: Map<String, MutableList<Long>>, thumbKeyPrefix: String, limit: Int = 5): List<StatGroupEntry> =
             map.entries
-                .map { (name, v) -> StatGroupEntry(name, v[0].toInt(), v[1], v[2].toInt()) }
+                .map { (name, v) -> StatGroupEntry(name, v[0].toInt(), v[1], v[2].toInt(), groupThumbs["$thumbKeyPrefix:$name"]) }
                 .sortedWith(compareByDescending<StatGroupEntry> { it.playCount }.thenByDescending { it.listenMs })
                 .take(limit)
 
@@ -115,10 +126,10 @@ object ListeningStatsHelper {
             totalPlays = totalPlays,
             totalListenMs = totalListenMs,
             habits = habits,
-            topArtists = topList(artistAgg),
-            topAlbums = topList(albumAgg),
-            topGenres = topList(genreAgg),
-            topDecades = topList(decadeAgg),
+            topArtists = topList(artistAgg, "artist"),
+            topAlbums = topList(albumAgg, "album"),
+            topGenres = topList(genreAgg, "genre"),
+            topDecades = topList(decadeAgg, "decade"),
             topTracks = playedItems
                 .sortedWith(compareByDescending<Pair<StreamItem, LocalPlayStats>> { it.second.playCount }.thenByDescending { it.second.totalListenMs })
                 .take(10)
@@ -127,7 +138,8 @@ object ListeningStatsHelper {
                 .sortedByDescending { it.second.skipCount }
                 .take(5)
                 .map { it.first },
-            unheardPool = unheardPool
+            unheardPool = unheardPool,
+            favoritePool = favoritePool
         )
     }
 
